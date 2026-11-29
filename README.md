@@ -5,8 +5,14 @@ Course project for **SENG 696: Agent-Based Software Engineering** (University of
 It is a re-implementation of the workflow in *RefAgent: A Multi-agent LLM-based Framework for
 Automatic Software Refactoring* (Oueslati, Lamothe and Khomh, arXiv 2511.03153). Four agents
 (Planner, Generator, Compiler, Tester) refactor a Java project class by class. A change is kept
-only if the project still compiles and the related tests still pass. The design is documented in
-`../../Reports` (Report 1: MaSE design; Report 2: detailed design).
+only if the project still compiles and the related tests still pass.
+
+## Repository contents
+
+| Folder | Contents |
+|---|---|
+| [`Reports/`](Reports) | Report 1 (MaSE requirements and design) and Report 2 (detailed development document) |
+| [`Source Code/RefAgent/`](Source%20Code/RefAgent) | Python implementation, sample Java project and tests |
 
 ## Status: stage 1 (analysis foundation)
 
@@ -26,7 +32,10 @@ Python 3.10+. No third-party packages are needed.
 
 ## Usage
 
+Run all commands from the source folder:
+
 ```bash
+cd "Source Code/RefAgent"
 python -m refagent analyze examples/shop
 ```
 
@@ -41,11 +50,13 @@ com.example.shop.InventoryManager                0     1    32    3    7     4
 
 ## Tests
 
+From `Source Code/RefAgent`:
+
 ```bash
 python -m pytest -q tests
 ```
 
-## Layout
+## Source layout (`Source Code/RefAgent/`)
 
 ```
 refagent/java_analysis.py   Java scanner (comments/strings stripped before parsing)
