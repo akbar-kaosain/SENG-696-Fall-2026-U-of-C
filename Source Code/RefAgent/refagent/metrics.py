@@ -2,7 +2,7 @@
 
 The thresholds follow the defaults used by DesigniteJava where a direct
 equivalent exists, so results are comparable in spirit (not identical) to
-the RefAgent paper's smell counts.
+DesigniteJava's smell counts.
 """
 from __future__ import annotations
 

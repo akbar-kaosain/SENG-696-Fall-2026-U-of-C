@@ -2,10 +2,9 @@
 
 Course project for **SENG 696: Agent-Based Software Engineering** (University of Calgary, Fall 2026).
 
-It is a re-implementation of the workflow in *RefAgent: A Multi-agent LLM-based Framework for
-Automatic Software Refactoring* (Oueslati, Lamothe and Khomh, arXiv 2511.03153). Four agents
-(Planner, Generator, Compiler, Tester) refactor a Java project class by class. A change is kept
-only if the project still compiles and the related tests still pass.
+RefAgent is a multi-agent system that uses large language models to refactor Java code automatically.
+Four agents (Planner, Generator, Compiler, Tester) work through a Java project class by class. A change
+is kept only if the project still compiles and the related tests still pass.
 
 ## Repository contents
 
@@ -66,3 +65,8 @@ refagent/cli.py             command line
 examples/shop/              small Maven project with deliberately smelly classes and JUnit tests
 tests/                      unit tests
 ```
+
+## References
+
+Design informed by: K. Oueslati, M. Lamothe and F. Khomh, "RefAgent: A Multi-agent LLM-based Framework for
+Automatic Software Refactoring," arXiv:2511.03153.
