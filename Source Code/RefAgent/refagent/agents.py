@@ -1,4 +1,4 @@
-"""Specialised agents. Stage 2: Planner and Generator (Compiler and Tester follow).
+"""The four specialised agents: Planner, Generator, Compiler and Tester.
 
 Every agent receives a Message and returns a Message. Agents never call each
 other directly; the RefactoringController routes messages between them.
@@ -9,8 +9,9 @@ import json
 import re
 
 from . import prompts
+from .build import BuildBackend
 from .java_analysis import analyze_source, braces_balanced
-from .llm import LLMClient
+from .llm import LLMClient, LLMError
 from .messages import Message
 
 
@@ -196,3 +197,64 @@ class RefactoringGeneratorAgent(Agent):
             self.history.append({"role": "user", "content": prompts.GENERATOR_FEEDBACK.format(
                 qualified_name=msg.target_class, stage=stage, agent=msg.sender, summary=c.get("summary", ""))})
         return self._generate(msg)
+
+
+class CompilerAgent(Agent):
+    role = "compiler"
+    name = "CompilerAgent"
+
+    def __init__(self, llm: LLMClient, backend: BuildBackend, summarize: bool = True) -> None:
+        super().__init__(llm)
+        self.backend = backend
+        self.summarize = summarize
+
+    def handle(self, msg: Message) -> Message:
+        res = self.backend.compile()
+        if res.success:
+            return self.reply(msg, "CompileSuccess", "TestAgent", duration_s=round(res.duration_s, 1))
+        if res.environment_error:
+            return self.reply(msg, "ToolFailure", "Controller", tool=self.backend.name, stage="compile",
+                              details=res.excerpt(3000))
+        excerpt = res.excerpt()
+        summary = excerpt
+        if self.summarize:
+            try:
+                summary = self.ask(prompts.COMPILER_SYSTEM, prompts.COMPILER_USER.format(
+                    log=excerpt, qualified_name=msg.target_class, candidate=msg.content["source"]))
+            except LLMError:
+                summary = "Compiler output:\n" + excerpt
+        return self.reply(msg, "CompileFixRequest", "RefactoringGeneratorAgent", summary=summary,
+                          exit_code=res.exit_code, log_excerpt=excerpt[:3000])
+
+
+class TestAgent(Agent):
+    role = "tester"
+    name = "TestAgent"
+
+    def __init__(self, llm: LLMClient, backend: BuildBackend, summarize: bool = True) -> None:
+        super().__init__(llm)
+        self.backend = backend
+        self.summarize = summarize
+
+    def handle(self, msg: Message) -> Message:
+        tests = msg.content.get("tests") or []
+        if not tests:
+            return self.reply(msg, "NoRelatedTests", "Controller")
+        res = self.backend.run_tests(tests)
+        if res.success:
+            return self.reply(msg, "TestPass", "Controller", tests=tests, tests_run=res.tests_run,
+                              duration_s=round(res.duration_s, 1))
+        if res.environment_error:
+            return self.reply(msg, "ToolFailure", "Controller", tool=self.backend.name, stage="test",
+                              details=res.excerpt(3000))
+        excerpt = res.excerpt()
+        summary = excerpt
+        if self.summarize:
+            try:
+                summary = self.ask(prompts.TESTER_SYSTEM, prompts.TESTER_USER.format(
+                    failing=", ".join(res.failing_tests) or "(see output)", log=excerpt,
+                    original=msg.content["original"], candidate=msg.content["source"]))
+            except LLMError:
+                summary = "Test output:\n" + excerpt
+        return self.reply(msg, "TestFixRequest", "RefactoringGeneratorAgent", summary=summary,
+                          failing_tests=res.failing_tests, log_excerpt=excerpt[:3000])

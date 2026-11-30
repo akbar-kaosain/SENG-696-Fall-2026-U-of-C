@@ -4,18 +4,24 @@
   python -m refagent check-llm [--provider ...]           one test call to the configured model
   python -m refagent plan      <project> <Class> [...]   Planner proposes a plan; --generate also
                                                           lets the Generator write a candidate
+  python -m refagent run       <project> [...]           full multi-agent refactoring: plan, generate,
+                                                          compile, test, correct (shared 20-attempt budget)
 """
 from __future__ import annotations
 
 import argparse
 import difflib
 import json
+import os
 import sys
 import time
 import uuid
+from collections import Counter
+from dataclasses import asdict
 from pathlib import Path
 
 from .agents import PlannerAgent, RefactoringGeneratorAgent, plan_to_text
+from .controller import FatalRunError, RefactoringController, RunConfig
 from .java_analysis import analyze_source, estimate_tokens
 from .llm import PROVIDERS, LLMError, make_llm
 from .messages import Message, Transcript
@@ -38,7 +44,6 @@ def add_llm_args(p: argparse.ArgumentParser) -> None:
 
 
 def llm_from_args(a):
-    import os
     script = json.loads(Path(a.script).read_text(encoding="utf-8")) if a.script else None
     key = os.environ.get(a.api_key_env, "") if a.api_key_env else None
     return make_llm(a.provider, model=a.model, api_key=key, base_url=a.base_url, temperature=a.temperature,
@@ -140,6 +145,46 @@ def cmd_plan(a) -> int:
     return 0
 
 
+def cmd_run(a) -> int:
+    out = Path(a.output or f"refagent-out/{Path(a.project).resolve().name}-{time.strftime('%Y%m%d-%H%M%S')}")
+    cfg = RunConfig(project=Path(a.project), output=out, build=a.build,
+                    classpath=[p for p in (a.classpath or "").split(os.pathsep) if p],
+                    maven_args=a.maven_args.split() if a.maven_args else [], budget=a.budget,
+                    max_class_tokens=a.max_class_tokens, context_tokens=a.context_tokens,
+                    max_related_tests=a.max_related_tests, classes=a.classes or [], max_classes=a.max_classes,
+                    sample=a.sample, seed=a.seed, allow_untested=a.allow_untested,
+                    summarize_failures=not a.no_summaries, in_place=a.in_place, git_commit=a.git_commit,
+                    timeout=a.timeout)
+    try:
+        llm = llm_from_args(a)
+    except LLMError as e:
+        print(f"LLM setup failed: {e}", file=sys.stderr)
+        return 2
+    t0 = time.time()
+    code = 0
+    ctl = None
+    try:
+        ctl = RefactoringController(cfg, llm)
+        results = ctl.run()
+    except FatalRunError as e:
+        print(f"\nStopped: {e}", file=sys.stderr)
+        results = ctl.results if ctl else []
+        code = 3
+    statuses = Counter(r.status for r in results)
+    attempted = [r for r in results if r.attempts]
+    accepted = [r for r in results if r.status.startswith("accepted")]
+    print(f"\nDone in {time.time() - t0:.0f}s with {llm.provider} / {llm.model}.")
+    print(f"Classes: {len(results)} considered, {len(attempted)} attempted, {len(accepted)} accepted")
+    print("Statuses: " + ", ".join(f"{k}={v}" for k, v in sorted(statuses.items())))
+    for r in accepted:
+        print(f"  {r.target_class}: smells {r.smells_before} -> {r.smells_after}, "
+              f"maxCC {r.metrics_before['maxCC']} -> {r.metrics_after['maxCC']}, attempts {r.attempts}")
+    print(f"LLM usage: {llm.total_usage().as_dict()}")
+    out = Path(cfg.output).resolve()
+    print(f"Results: {out / 'results.json'}  (diffs in {out / 'diffs'}, messages in {out / 'transcript.jsonl'})")
+    return code
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="refagent", description="Multi-agent LLM refactoring for Java projects")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -163,6 +208,31 @@ def main(argv=None) -> int:
     pp.add_argument("--context-tokens", type=int, default=6000)
     add_llm_args(pp)
     pp.set_defaults(func=cmd_plan)
+
+    pr = sub.add_parser("run", help="refactor classes with the full multi-agent workflow")
+    pr.add_argument("project", help="path to the Java project (a copy is refactored unless --in-place)")
+    pr.add_argument("-o", "--output", help="output folder (default refagent-out/<project>-<time>)")
+    pr.add_argument("--classes", nargs="*", help="only these classes (simple or qualified names, or file paths)")
+    pr.add_argument("--max-classes", type=int)
+    pr.add_argument("--sample", type=int, help="random sample of N classes (seeded)")
+    pr.add_argument("--seed", type=int, default=7)
+    pr.add_argument("--budget", type=int, default=20, help="attempts per class shared by compile+test (default 20)")
+    pr.add_argument("--max-class-tokens", type=int, default=4096)
+    pr.add_argument("--context-tokens", type=int, default=6000)
+    pr.add_argument("--max-related-tests", type=int, default=25,
+                    help="cap on related test classes run per attempt (FooTest first, then smallest)")
+    pr.add_argument("--build", choices=["auto", "maven", "javac"], default="auto",
+                    help="auto = Maven if a pom.xml exists and Maven is installed, otherwise javac + JUnit")
+    pr.add_argument("--maven-args", help='extra Maven args, e.g. "-o -pl core"')
+    pr.add_argument("--classpath", help="extra jars for the javac backend (JUnit 4 + hamcrest are bundled in lib/)")
+    pr.add_argument("--allow-untested", action="store_true",
+                    help="also refactor classes without related tests (reported as accepted_unverified)")
+    pr.add_argument("--no-summaries", action="store_true", help="send raw logs instead of LLM failure summaries")
+    pr.add_argument("--in-place", action="store_true", help="modify the project directly (default: work on a copy)")
+    pr.add_argument("--git-commit", action="store_true", help="commit each accepted class in the workspace repo")
+    pr.add_argument("--timeout", type=int, default=900, help="seconds per build/test command")
+    add_llm_args(pr)
+    pr.set_defaults(func=cmd_run)
 
     a = p.parse_args(argv)
     return a.func(a)

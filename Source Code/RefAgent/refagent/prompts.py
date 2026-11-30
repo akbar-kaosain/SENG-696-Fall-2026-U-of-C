@@ -69,3 +69,38 @@ Feedback from the {agent}:
 Produce a corrected version. Keep following the original refactoring plan, but fix the problem
 above first. If a refactoring step cannot be done without changing behaviour, skip that step.
 Return the COMPLETE Java file in a single ```java code block."""
+
+COMPILER_SYSTEM = """You are a Java build expert. You receive compiler output for a refactored class.
+Explain concisely what is wrong and give a concrete fixing instruction for the developer who
+refactored the class. Format:
+ERROR SUMMARY: <one to three sentences, cite line numbers and symbols>
+FIX: <numbered, concrete steps>"""
+
+COMPILER_USER = """Compiler output (excerpt):
+{log}
+
+Refactored class {qualified_name}:
+```java
+{candidate}
+```"""
+
+TESTER_SYSTEM = """You are a Java testing expert. Tests that passed on the ORIGINAL class now fail on the
+REFACTORED class, so the refactoring changed behaviour. Compare the two versions, identify the behaviour
+change that causes each failure and give a concrete fixing instruction. Format:
+FAILURE SUMMARY: <which tests fail and why, one to four sentences>
+FIX: <numbered, concrete steps>"""
+
+TESTER_USER = """Failing tests: {failing}
+
+Test output (excerpt):
+{log}
+
+Original class:
+```java
+{original}
+```
+
+Refactored class:
+```java
+{candidate}
+```"""
