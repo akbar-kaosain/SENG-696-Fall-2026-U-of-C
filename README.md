@@ -11,7 +11,7 @@ is kept only if the project still compiles and the related tests still pass.
 | Folder | Contents |
 |---|---|
 | [`Reports/`](Reports) | Report 1 (MaSE requirements and design) and Report 2 (detailed development document) |
-| [`Source Code/RefAgent/`](Source%20Code/RefAgent) | Python implementation, sample Java project and tests |
+| [`Source Code/`](Source%20Code) | Python implementation, sample Java project and tests |
 
 ## Status: stage 3 (complete multi-agent workflow)
 
@@ -41,7 +41,7 @@ is kept only if the project still compiles and the related tests still pass.
 Run all commands from the source folder:
 
 ```bash
-cd "Source Code/RefAgent"
+cd "Source Code"
 ```
 
 ### 1. Find classes worth refactoring (no LLM)
@@ -124,13 +124,13 @@ Useful options: `--classes`, `--sample N`, `--budget N` (default 20), `--build a
 
 ## Tests
 
-From `Source Code/RefAgent`:
+From `Source Code`:
 
 ```bash
 python -m pytest -q tests
 ```
 
-## Source layout (`Source Code/RefAgent/`)
+## Source layout (`Source Code/`)
 
 ```
 refagent/java_analysis.py   Java scanner (comments/strings stripped before parsing)
