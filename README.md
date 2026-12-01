@@ -11,9 +11,9 @@ is kept only if the project still compiles and the related tests still pass.
 | Folder | Contents |
 |---|---|
 | [`Reports/`](Reports) | Report 1 (MaSE requirements and design) and Report 2 (detailed development document) |
-| [`Source Code/`](Source%20Code) | Python implementation, sample Java project and tests |
+| [`Source Code/`](Source%20Code) | Python implementation, sample Java projects, benchmark and tests |
 
-## Status: stage 3 (complete multi-agent workflow)
+## Status: stage 4 (evaluation)
 
 - [x] Dependency-free Java source scanner (types, methods, fields, references)
 - [x] Class and method metrics (LOC, NOM, NOF, WMC, cyclomatic complexity, parameters)
@@ -27,7 +27,11 @@ is kept only if the project still compiles and the related tests still pass.
 - [x] Compiler agent (Maven or javac) and Tester agent (JUnit), each summarising failures for the Generator
 - [x] Controller with the shared 20-attempt correction loop; the original class is restored on failure
 - [x] `run` command: works on a copy of the project, writes results, diffs and the message transcript
-- [ ] Reports and demo
+- [x] Benchmark project: 11 smelly Java classes with 47 JUnit tests (`examples/benchmark`)
+- [x] Duplicate-code smell; detection of applied refactorings (Extract Method, Introduce Constant, ...)
+- [x] Single-agent baseline (`--mode single`) and no-context ablation (`--no-context`)
+- [x] `evaluate` command: compares configurations on the same classes and writes an HTML report
+- [x] Whole-test-suite check after every run; `summary.md` / `summary.json` for every run
 - [ ] Web UI
 
 ## Requirements
@@ -109,7 +113,7 @@ Classes: 2 considered, 2 attempted, 2 accepted
   com.example.shop.OrderService: smells 18 -> 1, maxCC 13 -> 5, attempts 3
 ```
 
-Output: `results.json` (status, attempts, compile/test failures and metrics per class), `diffs/`,
+Output: `summary.md` and `summary.json` (rates, smells, effort), `results.json` (status, attempts, compile/test failures and metrics per class), `diffs/`,
 `transcript.jsonl` (every message between the agents) and `workspace/` (the refactored copy).
 
 Offline demo (no API key): scripted model answers go through the real compile and test loop. The first
@@ -121,6 +125,57 @@ python -m refagent run examples/shop --classes OrderService InventoryManager --p
 
 Useful options: `--classes`, `--sample N`, `--budget N` (default 20), `--build auto|maven|javac`,
 `--allow-untested`, `--git-commit`. See `python -m refagent run --help`.
+
+### 5. Evaluate performance
+
+`evaluate` runs several configurations on the same classes and compares them:
+
+| Configuration | What it is |
+|---|---|
+| `multi` | RefAgent: Planner, Generator, Compiler, Tester, with failure feedback (up to 20 attempts per class) |
+| `single` | Baseline: one LLM call rewrites the class; no Planner, no feedback (kept only if it compiles and passes the tests) |
+| `no-context` | Ablation: RefAgent without the source of dependent classes |
+
+```bash
+# free, local model (Ollama); a small local model is slow, so cap the attempts per class
+python -m refagent evaluate examples/benchmark --provider ollama --model qwen2.5-coder:7b --budget 5
+
+# Claude (needs ANTHROPIC_API_KEY); prices in USD per million tokens give a cost estimate
+python -m refagent evaluate examples/benchmark --configs multi single no-context --price-in 2 --price-out 10
+```
+
+The benchmark (`examples/benchmark`) has 11 purpose-built classes with typical smells (complex
+conditionals, magic numbers, long parameter lists, duplicated code) and 47 JUnit tests that pass on the
+original code. Any Java project with JUnit tests can be evaluated the same way.
+
+Measures per configuration:
+
+- **Acceptance rate**: classes whose refactoring compiled and passed all related tests
+- **Compile pass rate** and **first-attempt compile rate**
+- **Smell reduction** over all attempted classes (a rejected class keeps its original smells)
+- **Average max cyclomatic complexity** before and after
+- **Refactorings applied** (Extract Method, Introduce Constant, Simplify Method, Change Parameters, Inline/Remove Method)
+- **Effort**: attempts, compile/test failures, LLM calls, tokens, time, estimated cost
+- **Whole test suite** run once more on the refactored copy
+
+Output in `refagent-eval/<project>-<time>/`:
+
+```
+report.html        one page with headline numbers, charts and tables (opens offline in any browser)
+evaluation.md      the same results as Markdown tables, ready to copy into slides
+evaluation.json    all numbers
+multi/ single/ ... the run of each configuration: summary.md, diffs/, transcript.jsonl, workspace/
+```
+
+Each step is printed as it happens (plan ready, candidate written, compiles, tests fail ...). A test run
+that takes longer than `--test-timeout` seconds (default 180), for example because a candidate has an
+endless loop, is stopped and counts as a test failure.
+
+`python -m refagent report <folder>` rebuilds `report.html` from `evaluation.json`. `--repeats N` runs
+every configuration N times to see how much results vary between runs.
+
+The numbers in the report come from the model you run it with. A run with `--provider scripted` only
+demonstrates the pipeline, and the report says so at the top.
 
 ## Tests
 
@@ -142,9 +197,12 @@ refagent/prompts.py         role prompts
 refagent/agents.py          Planner, Generator, Compiler and Tester agents
 refagent/build.py           Maven and javac/JUnit build backends, log excerpts, failure parsing
 refagent/controller.py      workflow controller: message routing, shared attempt budget, workspace, restore
-refagent/cli.py             command line (analyze, check-llm, plan, run)
+refagent/report.py          per-run summary (rates, smells, effort, cost)
+refagent/evaluate.py        configuration comparison, evaluation.md and report.html
+refagent/cli.py             command line (analyze, check-llm, plan, run, evaluate, report)
 lib/                        bundled JUnit 4 and Hamcrest jars for the javac backend
 examples/shop/              small Maven project with deliberately smelly classes and JUnit tests
+examples/benchmark/         evaluation benchmark: 11 smelly classes, 47 JUnit tests
 tests/                      unit tests
 ```
 

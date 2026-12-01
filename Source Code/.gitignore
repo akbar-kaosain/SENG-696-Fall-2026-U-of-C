@@ -5,3 +5,4 @@ refagent-out/
 target/
 *.egg-info/
 .env
+refagent-eval/

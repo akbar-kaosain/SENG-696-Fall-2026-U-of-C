@@ -23,7 +23,8 @@ from .build import BuildBackend, JavacBackend, MavenBackend, find_junit_classpat
 from .java_analysis import analyze_source, estimate_tokens
 from .llm import LLMClient, LLMError
 from .messages import Message, Transcript
-from .metrics import class_metrics, detect_smells, method_metrics, smell_count, smell_reduction_rate
+from .metrics import (class_metrics, detect_refactorings, detect_smells, method_metrics, smell_count,
+                      smell_reduction_rate)
 from .project import ProjectIndex
 
 
@@ -47,6 +48,11 @@ class RunConfig:
     in_place: bool = False
     git_commit: bool = False
     timeout: int = 900
+    test_timeout: int = 180
+    mode: str = "multi"                 # multi = four agents + feedback loop; single = one-shot baseline
+    use_context: bool = True            # False = ablation without dependent-class context
+    final_check: bool = True            # run the whole test suite on the refactored copy at the end
+    label: str = ""                     # name of this configuration in evaluation reports
 
 
 @dataclass
@@ -69,6 +75,10 @@ class ClassResult:
     smell_reduction_rate: float | None = None
     duration_s: float = 0.0
     diff_file: str | None = None
+    refactorings: dict | None = None
+    llm_calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
 
 
 class FatalRunError(RuntimeError):
@@ -87,6 +97,10 @@ class RefactoringController:
         self.workspace = self._prepare_workspace()
         self.index = ProjectIndex.build(self.workspace)
         self.backend = self._make_backend()
+        if cfg.mode == "single":
+            cfg.budget = 1
+            cfg.summarize_failures = False
+        self.final_check: dict | None = None
         self.planner = PlannerAgent(llm)
         self.generator = RefactoringGeneratorAgent(llm)
         self.compiler = CompilerAgent(llm, self.backend, cfg.summarize_failures)
@@ -114,15 +128,26 @@ class RefactoringController:
                 or shutil.which("mvn") is not None
             kind = "maven" if (self.workspace / "pom.xml").exists() and has_maven else "javac"
         if kind == "maven":
-            return MavenBackend(self.workspace, self.cfg.maven_args, self.cfg.timeout)
-        cp = self.cfg.classpath or find_junit_classpath()
-        return JavacBackend(self.workspace, self.index.source_roots(False), self.index.source_roots(True),
-                            cp, self.cfg.timeout)
+            backend = MavenBackend(self.workspace, self.cfg.maven_args, self.cfg.timeout)
+        else:
+            cp = self.cfg.classpath or find_junit_classpath()
+            backend = JavacBackend(self.workspace, self.index.source_roots(False), self.index.source_roots(True),
+                                   cp, self.cfg.timeout)
+        backend.test_timeout = self.cfg.test_timeout
+        return backend
+
+    PROGRESS = {"RefactoringPlan": "plan ready", "RefactoredCodeReady": "candidate written",
+                "CompileSuccess": "compiles", "CompileFixRequest": "compile error, back to the Generator",
+                "TestPass": "tests pass", "TestFixRequest": "tests fail, back to the Generator"}
 
     def _send(self, agent, msg: Message) -> Message:
         self.transcript.log(msg)
+        t0 = time.time()
         reply = agent.handle(msg)
         self.transcript.log(reply)
+        note = self.PROGRESS.get(reply.type)
+        if note:
+            self.log(f"      {time.strftime('%H:%M:%S')}  {note} ({time.time() - t0:.0f}s)")
         return reply
 
     # ------------------------------------------------------------- selection
@@ -169,6 +194,7 @@ class RefactoringController:
         for i, q in enumerate(targets, 1):
             self.log(f"[{i}/{len(targets)}] {q}")
             t0 = time.time()
+            u0 = self.llm.total_usage()
             try:
                 res = self.run_class(q)
             except FatalRunError:
@@ -181,11 +207,30 @@ class RefactoringController:
                     self._save_results()
                     raise FatalRunError(f"LLM endpoint problem, stopping: {e}") from e
             res.duration_s = round(time.time() - t0, 1)
+            u1 = self.llm.total_usage()
+            res.llm_calls = u1.calls - u0.calls
+            res.prompt_tokens = u1.prompt_tokens - u0.prompt_tokens
+            res.completion_tokens = u1.completion_tokens - u0.completion_tokens
             self.log(f"    -> {res.status}" + (f" ({res.reason})" if res.reason else "")
                      + (f", attempts={res.attempts}" if res.attempts else ""))
             self.results.append(res)
             self._save_results()
+        if self.cfg.final_check and any(r.status.startswith("accepted") for r in self.results):
+            self.final_check = self._run_full_suite()
+            self.log(f"Final check, whole test suite on the refactored copy: "
+                     f"{'PASS' if self.final_check['success'] else 'FAIL'} "
+                     f"({self.final_check['tests_run']} tests)")
         return self.results
+
+    def _run_full_suite(self) -> dict:
+        tests = sorted(t for t in self.index.test_files
+                       if self.index.infos[t].kind == "class" and self.index.infos[t].methods
+                       and "abstract class" not in self.index.infos[t].source)
+        res = self.backend.run_tests(tests)
+        out = {"success": res.success, "tests_run": res.tests_run, "test_classes": len(tests),
+               "failing_tests": res.failing_tests}
+        (self.out / "final_check.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+        return out
 
     def _save_results(self) -> None:
         with (self.out / "results.json").open("w", encoding="utf-8") as f:
@@ -228,22 +273,33 @@ class RefactoringController:
             res.status, res.reason = "skipped_baseline_tests_fail", "related tests fail on the original code"
             return res
 
-        context = self.index.context_sources(q, cfg.context_tokens)
+        context = self.index.context_sources(q, cfg.context_tokens) if cfg.use_context else []
         conv = uuid.uuid4().hex[:10]
         base_content = {"source": original, "metrics": m_before, "context": context}
-        plan_req = Message("PlanRequest", "Controller", "PlannerAgent", q, 0,
-                           {**base_content, "method_metrics": method_metrics(info), "smells": smells}, conv)
-        reply = self._send(self.planner, plan_req)
-        if reply.type == "NoRefactoringNeeded":
-            res.status, res.reason, res.plan = "skipped_no_refactoring_needed", "planner found nothing to improve", \
-                reply.content.get("plan")
-            return res
-        if reply.type == "GenerationFailed":
-            res.status, res.reason = "planning_failed", reply.content.get("reason", "")
-            return res
-        res.plan = reply.content["plan"]
-        reply.content.update(base_content)  # forward the planner's message, enriched with the class context
-        current = reply
+        if cfg.mode == "single":
+            # Single-agent baseline: no Planner, one generation, no feedback. The Generator gets the same
+            # class, metrics, smells and context the Planner would have seen.
+            smell_text = "; ".join(sorted({f"{s['smell']}" + (f" in {s['method']}" if s.get("method") else "")
+                                           for s in smells})) or "none detected"
+            res.plan = {"refactor": True, "methods": [],
+                        "class_instruction": "Improve the internal quality of this class: reduce its code smells "
+                                             f"and complexity without changing behaviour. Detected smells: {smell_text}."}
+            current = Message("RefactoringPlan", "Controller", "RefactoringGeneratorAgent", q, 0,
+                              {**base_content, "plan": res.plan}, conv)
+        else:
+            plan_req = Message("PlanRequest", "Controller", "PlannerAgent", q, 0,
+                               {**base_content, "method_metrics": method_metrics(info), "smells": smells}, conv)
+            reply = self._send(self.planner, plan_req)
+            if reply.type == "NoRefactoringNeeded":
+                res.status, res.reason, res.plan = "skipped_no_refactoring_needed", \
+                    "planner found nothing to improve", reply.content.get("plan")
+                return res
+            if reply.type == "GenerationFailed":
+                res.status, res.reason = "planning_failed", reply.content.get("reason", "")
+                return res
+            res.plan = reply.content["plan"]
+            reply.content.update(base_content)  # forward the planner's message, enriched with the class context
+            current = reply
 
         for attempt in range(cfg.budget):
             res.attempts = attempt + 1
@@ -292,6 +348,7 @@ class RefactoringController:
 
     def _accept(self, q: str, path: Path, original: str, candidate: str, res: ClassResult) -> ClassResult:
         info_after = analyze_source(candidate, str(path))
+        res.refactorings = detect_refactorings(analyze_source(original, str(path)), info_after)
         self.index.infos[q] = info_after  # later classes see the refactored version as context
         res.metrics_after = class_metrics(info_after)
         res.smells_after = smell_count(detect_smells(info_after))

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -51,19 +52,48 @@ class BuildResult:
         return text[:limit]
 
 
+def _kill_tree(p: subprocess.Popen) -> None:
+    """Kill a process and everything it started. On Windows `java` on the PATH is often a small launcher
+    that starts the real JVM as a child; killing only the launcher leaves the JVM running (and the output
+    pipes open), so the whole tree has to go."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=60)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+    except Exception:
+        pass
+    try:
+        p.kill()
+    except Exception:
+        pass
+
+
 def _run(cmd: list[str] | str, cwd: Path, timeout: int, env: dict | None = None) -> tuple[int, str, float]:
     t0 = time.time()
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     try:
-        p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
-                           shell=isinstance(cmd, str), env=env)
-        out = (p.stdout or "") + "\n" + (p.stderr or "")
-        out = "\n".join(l for l in out.splitlines() if not l.startswith("Picked up JAVA_TOOL_OPTIONS"))
-        return p.returncode, out, time.time() - t0
-    except subprocess.TimeoutExpired as e:
-        out = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-        return 124, out + f"\n[refagent] command timed out after {timeout}s", time.time() - t0
+        p = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8", errors="replace", shell=isinstance(cmd, str), env=env, **kw)
     except FileNotFoundError as e:
         return 127, f"[refagent] command not found: {e}", time.time() - t0
+    try:
+        stdout, stderr = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(p)
+        try:
+            stdout, stderr = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            stdout, stderr = "", ""
+        out = (stdout or "") + "\n" + (stderr or "")
+        return 124, out[-20000:] + f"\n[refagent] command timed out after {timeout}s and was stopped " \
+                                   f"(an endless loop in the code under test?)", time.time() - t0
+    except BaseException:
+        _kill_tree(p)
+        raise
+    out = (stdout or "") + "\n" + (stderr or "")
+    out = "\n".join(l for l in out.splitlines() if not l.startswith("Picked up JAVA_TOOL_OPTIONS"))
+    return p.returncode, out, time.time() - t0
 
 
 def _is_env_failure(log: str) -> bool:
@@ -72,6 +102,7 @@ def _is_env_failure(log: str) -> bool:
 
 class BuildBackend:
     name = "base"
+    test_timeout: int | None = None   # seconds for one test run; None = same as the build timeout
 
     def compile(self) -> BuildResult:  # pragma: no cover - interface
         raise NotImplementedError
@@ -100,7 +131,7 @@ class MavenBackend(BuildBackend):
         simple = ",".join(t.split(".")[-1] for t in test_classes)
         cmd = [self.mvn, "-B", *self.extra, "test", f"-Dtest={simple}",
                "-DfailIfNoTests=false", "-Dsurefire.failIfNoSpecifiedTests=false"]
-        code, log, dur = _run(cmd, self.dir, self.timeout)
+        code, log, dur = _run(cmd, self.dir, self.test_timeout or self.timeout)
         failing = sorted(set(re.findall(r"^\[ERROR\]\s+([\w$.]+[.#][\w$]+)(?::\d+)?", log, re.M)))
         failing = [f for f in failing if not f.startswith(("Tests", "Failures", "Run"))]
         runs = re.findall(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+)", log)
@@ -154,8 +185,9 @@ class JavacBackend(BuildBackend):
         code, log, dur = self._javac(self._java_files(self.test_roots), self.out_test, cp)
         if code != 0:
             return BuildResult(False, code, log, dur, environment_error=code == 127)
-        cmd = ["java", "-cp", os.pathsep.join([str(self.out_test), *cp]), "org.junit.runner.JUnitCore", *test_classes]
-        code, log2, dur2 = _run(cmd, self.dir, self.timeout)
+        cmd = ["java", "-Xmx512m", "-cp", os.pathsep.join([str(self.out_test), *cp]), "org.junit.runner.JUnitCore",
+               *test_classes]
+        code, log2, dur2 = _run(cmd, self.dir, self.test_timeout or self.timeout)
         failing = re.findall(r"^\d+\) (\w+)\(([\w$.]+)\)", log2, re.M)
         failing = [f"{cls}#{m}" for m, cls in failing]
         m = re.search(r"Tests run: (\d+)", log2) or re.search(r"OK \((\d+) tests?\)", log2)

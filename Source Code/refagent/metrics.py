@@ -19,6 +19,7 @@ class SmellThresholds:
     long_statement_chars: int = 120     # Designite: Long Statement
     large_class_methods: int = 30       # Designite: Insufficient Modularization (methods)
     large_class_wmc: int = 100          # Designite: Insufficient Modularization (WMC)
+    duplicate_block_lines: int = 3      # identical runs of >= N significant lines count as duplicates
 
 
 def class_metrics(info: JavaClassInfo) -> dict:
@@ -62,15 +63,72 @@ def detect_smells(info: JavaClassInfo, th: SmellThresholds | None = None) -> lis
         if m.magic_numbers:
             smells.append({"smell": "Magic Number", "category": "implementation", "method": m.name,
                            "count": m.magic_numbers})
+    dup = duplicate_blocks(info.source, th.duplicate_block_lines)
+    if dup:
+        smells.append({"smell": "Duplicate Code", "category": "implementation", "method": None, "count": dup})
     wmc = sum(m.cyclomatic for m in info.methods)
     if len(info.methods) >= th.large_class_methods or wmc >= th.large_class_wmc:
         smells.append({"smell": "Insufficient Modularization", "category": "design", "method": None})
     return smells
 
 
+def duplicate_blocks(source: str, window: int = 4) -> int:
+    """Number of extra occurrences of identical blocks of `window` significant lines.
+
+    Lines are normalised (comments/strings stripped, whitespace collapsed); lines that are
+    only braces, imports or package declarations are ignored. Overlapping windows inside the
+    same duplicated region are counted once per region.
+    """
+    import re
+    from .java_analysis import strip_comments_and_strings
+    lines = []
+    for raw in strip_comments_and_strings(source).splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        if line and not re.fullmatch(r"[{}();]*", line) and not line.startswith(("import ", "package ")):
+            lines.append(line)
+    seen: dict[tuple, int] = {}
+    extra, i = 0, 0
+    while i + window <= len(lines):
+        key = tuple(lines[i:i + window])
+        if key in seen and i >= seen[key] + window:
+            extra += 1
+            i += window
+            continue
+        seen.setdefault(key, i)
+        i += 1
+    return extra
+
+
 def smell_count(smells: list[dict]) -> int:
     """Count smell instances (Magic Number / Long Statement count each occurrence)."""
     return sum(s.get("count", 1) for s in smells)
+
+
+def _constants(source: str) -> int:
+    import re
+    from .java_analysis import strip_comments_and_strings
+    return len(re.findall(r"\bstatic\s+final\b|\bfinal\s+static\b", strip_comments_and_strings(source)))
+
+
+def detect_refactorings(before: JavaClassInfo, after: JavaClassInfo) -> dict:
+    """Approximate refactoring types by comparing the class before and after.
+
+    Extract Method: methods present after but not before (by name).
+    Inline/Remove Method: non-public methods present before but not after.
+    Introduce Constant: increase in static final fields.
+    Change Parameters: methods (by name) whose parameter count changed.
+    Simplify Method: methods (by name) whose cyclomatic complexity dropped.
+    """
+    b = {m.name: m for m in before.methods}
+    a = {m.name: m for m in after.methods}
+    common = set(a) & set(b)
+    return {
+        "Extract Method": len(set(a) - set(b)),
+        "Inline/Remove Method": len(set(b) - set(a)),
+        "Introduce Constant": max(0, _constants(after.source) - _constants(before.source)),
+        "Change Parameters": sum(1 for n in common if a[n].param_count != b[n].param_count),
+        "Simplify Method": sum(1 for n in common if a[n].cyclomatic < b[n].cyclomatic),
+    }
 
 
 def smell_reduction_rate(before: int, after: int) -> float | None:

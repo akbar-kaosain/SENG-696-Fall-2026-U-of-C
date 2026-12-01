@@ -154,3 +154,19 @@ esac
     calls = (tmp_path / "mvn.log").read_text().splitlines()
     assert calls[0] == "-q -B -o compile"
     assert "-Dtest=OrderServiceTest" in calls[1]
+
+
+@needs_java
+def test_endless_loop_candidate_is_stopped(tmp_path):
+    """A candidate that never terminates must time out, fail and be retried, not hang the run."""
+    from refagent.llm import ScriptedLLM
+    good = (FIX / "OrderService_good.java").read_text()
+    looping = good.replace("public double computeTotal(", "public double computeTotal(", 1)
+    i = looping.index("{", looping.index("public double computeTotal(")) + 1
+    looping = looping[:i] + "\n        while (System.nanoTime() > 0) { }\n" + looping[i:]
+    llm = ScriptedLLM({"planner": [PLAN],
+                       "generator": ["```java\n" + looping + "```", fenced("OrderService_good.java")],
+                       "tester": ["FAILURE SUMMARY: the tests timed out (endless loop).\nFIX: remove the loop."]})
+    ctl = RefactoringController(config(tmp_path, test_timeout=8), llm, log=lambda *_: None)
+    [res] = ctl.run()
+    assert res.status == "accepted" and res.attempts == 2 and res.test_failures == 1

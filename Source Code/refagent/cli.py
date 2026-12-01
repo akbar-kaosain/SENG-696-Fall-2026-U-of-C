@@ -6,6 +6,9 @@
                                                           lets the Generator write a candidate
   python -m refagent run       <project> [...]           full multi-agent refactoring: plan, generate,
                                                           compile, test, correct (shared 20-attempt budget)
+  python -m refagent evaluate  <project> [...]           run several configurations (4 agents, single agent,
+                                                          no context) on the same classes; writes report.html
+  python -m refagent report    <eval-folder>             rebuild report.html / evaluation.md from evaluation.json
 """
 from __future__ import annotations
 
@@ -22,11 +25,13 @@ from pathlib import Path
 
 from .agents import PlannerAgent, RefactoringGeneratorAgent, plan_to_text
 from .controller import FatalRunError, RefactoringController, RunConfig
+from .evaluate import CONFIGS, load_evaluation, run_evaluation, write_evaluation
 from .java_analysis import analyze_source, estimate_tokens
 from .llm import PROVIDERS, LLMError, make_llm
 from .messages import Message, Transcript
 from .metrics import class_metrics, detect_smells, method_metrics, smell_count
 from .project import ProjectIndex
+from .report import write_reports
 
 
 # ------------------------------------------------------------------ LLM options
@@ -145,16 +150,22 @@ def cmd_plan(a) -> int:
     return 0
 
 
+def config_from_args(a, out: Path) -> RunConfig:
+    return RunConfig(project=Path(a.project), output=out, build=a.build,
+                     classpath=[p for p in (a.classpath or "").split(os.pathsep) if p],
+                     maven_args=a.maven_args.split() if a.maven_args else [], budget=a.budget,
+                     max_class_tokens=a.max_class_tokens, context_tokens=a.context_tokens,
+                     max_related_tests=a.max_related_tests, classes=a.classes or [], max_classes=a.max_classes,
+                     sample=a.sample, seed=a.seed, allow_untested=a.allow_untested,
+                     summarize_failures=not a.no_summaries, in_place=getattr(a, "in_place", False),
+                     git_commit=getattr(a, "git_commit", False), timeout=a.timeout,
+                     test_timeout=a.test_timeout,
+                     mode=getattr(a, "mode", "multi"), use_context=not getattr(a, "no_context", False))
+
+
 def cmd_run(a) -> int:
     out = Path(a.output or f"refagent-out/{Path(a.project).resolve().name}-{time.strftime('%Y%m%d-%H%M%S')}")
-    cfg = RunConfig(project=Path(a.project), output=out, build=a.build,
-                    classpath=[p for p in (a.classpath or "").split(os.pathsep) if p],
-                    maven_args=a.maven_args.split() if a.maven_args else [], budget=a.budget,
-                    max_class_tokens=a.max_class_tokens, context_tokens=a.context_tokens,
-                    max_related_tests=a.max_related_tests, classes=a.classes or [], max_classes=a.max_classes,
-                    sample=a.sample, seed=a.seed, allow_untested=a.allow_untested,
-                    summarize_failures=not a.no_summaries, in_place=a.in_place, git_commit=a.git_commit,
-                    timeout=a.timeout)
+    cfg = config_from_args(a, out)
     try:
         llm = llm_from_args(a)
     except LLMError as e:
@@ -179,10 +190,76 @@ def cmd_run(a) -> int:
     for r in accepted:
         print(f"  {r.target_class}: smells {r.smells_before} -> {r.smells_after}, "
               f"maxCC {r.metrics_before['maxCC']} -> {r.metrics_after['maxCC']}, attempts {r.attempts}")
-    print(f"LLM usage: {llm.total_usage().as_dict()}")
+    usage = {role: u.as_dict() for role, u in llm.usage.items()}
+    usage["total"] = llm.total_usage().as_dict()
+    print(f"LLM usage: {usage['total']}")
     out = Path(cfg.output).resolve()
-    print(f"Results: {out / 'results.json'}  (diffs in {out / 'diffs'}, messages in {out / 'transcript.jsonl'})")
+    conf = {k: (str(v) if isinstance(v, Path) else v) for k, v in asdict(cfg).items()}
+    conf.update(provider=llm.provider, model=llm.model)
+    if results:
+        write_reports(out, results, usage, conf, getattr(ctl, "final_check", None), a.price_in, a.price_out)
+    print(f"Results: {out / 'summary.md'}  (results.json, diffs/, transcript.jsonl in {out})")
     return code
+
+
+def cmd_evaluate(a) -> int:
+    out = Path(a.output or f"refagent-eval/{Path(a.project).resolve().name}-{time.strftime('%Y%m%d-%H%M%S')}")
+    cfg = config_from_args(a, out)
+    try:
+        llm_from_args(a)  # fail early on a missing key
+    except LLMError as e:
+        print(f"LLM setup failed: {e}", file=sys.stderr)
+        return 2
+    try:
+        ev = run_evaluation(cfg, a.configs, lambda: llm_from_args(a), repeats=a.repeats,
+                            price_in=a.price_in, price_out=a.price_out)
+    except FatalRunError as e:
+        print(f"\nStopped: {e}", file=sys.stderr)
+        return 3
+    out = out.resolve()
+    print("\n" + "=" * 70)
+    for c in ev["configs"]:
+        s = ev["summaries"][c]
+        print(f"{ev['labels'][c]:26} accepted {s['classes_accepted']}/{s['classes_attempted']}"
+              f" ({s['acceptance_rate_pct']}%), smells {s['smells_before']} -> {s['smells_after']}"
+              f" ({s['smell_reduction_pct']}%), LLM calls {s['llm_calls']}, {s['duration_s']:.0f}s")
+    print(f"\nReport:  {out / 'report.html'}   (open it in a browser)")
+    print(f"Tables:  {out / 'evaluation.md'}")
+    return 0
+
+
+def cmd_report(a) -> int:
+    folder = Path(a.folder)
+    if not (folder / "evaluation.json").exists():
+        print(f"No evaluation.json in {folder}", file=sys.stderr)
+        return 2
+    write_evaluation(folder, load_evaluation(folder))
+    print(f"Rebuilt {folder.resolve() / 'report.html'} and evaluation.md")
+    return 0
+
+
+def add_run_args(pr: argparse.ArgumentParser) -> None:
+    pr.add_argument("--classes", nargs="*", help="only these classes (simple or qualified names, or file paths)")
+    pr.add_argument("--max-classes", type=int)
+    pr.add_argument("--sample", type=int, help="random sample of N classes (seeded)")
+    pr.add_argument("--seed", type=int, default=7)
+    pr.add_argument("--budget", type=int, default=20, help="attempts per class shared by compile+test (default 20)")
+    pr.add_argument("--max-class-tokens", type=int, default=4096)
+    pr.add_argument("--context-tokens", type=int, default=6000)
+    pr.add_argument("--max-related-tests", type=int, default=25,
+                    help="cap on related test classes run per attempt (FooTest first, then smallest)")
+    pr.add_argument("--build", choices=["auto", "maven", "javac"], default="auto",
+                    help="auto = Maven if a pom.xml exists and Maven is installed, otherwise javac + JUnit")
+    pr.add_argument("--maven-args", help='extra Maven args, e.g. "-o -pl core"')
+    pr.add_argument("--classpath", help="extra jars for the javac backend (JUnit 4 + hamcrest are bundled in lib/)")
+    pr.add_argument("--allow-untested", action="store_true",
+                    help="also refactor classes without related tests (reported as accepted_unverified)")
+    pr.add_argument("--no-summaries", action="store_true", help="send raw logs instead of LLM failure summaries")
+    pr.add_argument("--timeout", type=int, default=900, help="seconds per build command")
+    pr.add_argument("--test-timeout", type=int, default=180,
+                    help="seconds per test run; a candidate with an endless loop is stopped and fails (default 180)")
+    pr.add_argument("--price-in", type=float, help="USD per million input tokens (for the cost estimate)")
+    pr.add_argument("--price-out", type=float, help="USD per million output tokens (for the cost estimate)")
 
 
 def main(argv=None) -> int:
@@ -212,27 +289,28 @@ def main(argv=None) -> int:
     pr = sub.add_parser("run", help="refactor classes with the full multi-agent workflow")
     pr.add_argument("project", help="path to the Java project (a copy is refactored unless --in-place)")
     pr.add_argument("-o", "--output", help="output folder (default refagent-out/<project>-<time>)")
-    pr.add_argument("--classes", nargs="*", help="only these classes (simple or qualified names, or file paths)")
-    pr.add_argument("--max-classes", type=int)
-    pr.add_argument("--sample", type=int, help="random sample of N classes (seeded)")
-    pr.add_argument("--seed", type=int, default=7)
-    pr.add_argument("--budget", type=int, default=20, help="attempts per class shared by compile+test (default 20)")
-    pr.add_argument("--max-class-tokens", type=int, default=4096)
-    pr.add_argument("--context-tokens", type=int, default=6000)
-    pr.add_argument("--max-related-tests", type=int, default=25,
-                    help="cap on related test classes run per attempt (FooTest first, then smallest)")
-    pr.add_argument("--build", choices=["auto", "maven", "javac"], default="auto",
-                    help="auto = Maven if a pom.xml exists and Maven is installed, otherwise javac + JUnit")
-    pr.add_argument("--maven-args", help='extra Maven args, e.g. "-o -pl core"')
-    pr.add_argument("--classpath", help="extra jars for the javac backend (JUnit 4 + hamcrest are bundled in lib/)")
-    pr.add_argument("--allow-untested", action="store_true",
-                    help="also refactor classes without related tests (reported as accepted_unverified)")
-    pr.add_argument("--no-summaries", action="store_true", help="send raw logs instead of LLM failure summaries")
+    add_run_args(pr)
+    pr.add_argument("--mode", choices=["multi", "single"], default="multi",
+                    help="multi = four agents with feedback loop; single = one-shot single-agent baseline")
+    pr.add_argument("--no-context", action="store_true", help="do not send dependent classes to the agents")
     pr.add_argument("--in-place", action="store_true", help="modify the project directly (default: work on a copy)")
     pr.add_argument("--git-commit", action="store_true", help="commit each accepted class in the workspace repo")
-    pr.add_argument("--timeout", type=int, default=900, help="seconds per build/test command")
     add_llm_args(pr)
     pr.set_defaults(func=cmd_run)
+
+    pe = sub.add_parser("evaluate", help="compare configurations on the same classes and write report.html")
+    pe.add_argument("project", help="path to the Java project (never modified; each run works on a copy)")
+    pe.add_argument("-o", "--output", help="output folder (default refagent-eval/<project>-<time>)")
+    pe.add_argument("--configs", nargs="+", choices=list(CONFIGS), default=["multi", "single"],
+                    help="configurations to compare (default: multi single; add no-context for the ablation)")
+    pe.add_argument("--repeats", type=int, default=1, help="run every configuration N times (default 1)")
+    add_run_args(pe)
+    add_llm_args(pe)
+    pe.set_defaults(func=cmd_evaluate)
+
+    pq = sub.add_parser("report", help="rebuild report.html and evaluation.md from an evaluation folder")
+    pq.add_argument("folder")
+    pq.set_defaults(func=cmd_report)
 
     a = p.parse_args(argv)
     return a.func(a)
