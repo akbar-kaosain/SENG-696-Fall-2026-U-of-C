@@ -235,9 +235,11 @@ def make_llm(provider: str, model: str | None = None, api_key: str | None = None
         kw = {"max_tokens": max_tokens} if max_tokens else {}
         return AnthropicLLM(model, api_key=api_key, base_url=base_url, temperature=temperature, **kw)
     if provider == "ollama":
-        return OpenAICompatibleLLM(model, api_key="", base_url=base_url or "http://localhost:11434/v1",
-                                   temperature=0.7 if temperature is None else temperature,
-                                   max_tokens=max_tokens or 8000, timeout=900)
+        llm = OpenAICompatibleLLM(model, api_key="", base_url=base_url or "http://localhost:11434/v1",
+                                  temperature=0.7 if temperature is None else temperature,
+                                  max_tokens=max_tokens or 8000, timeout=900)
+        llm.provider = "ollama"
+        return llm
     if provider == "openai":
         return OpenAICompatibleLLM(model, api_key=api_key, base_url=base_url,
                                    temperature=0.7 if temperature is None else temperature,
