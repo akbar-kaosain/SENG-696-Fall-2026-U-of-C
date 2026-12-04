@@ -101,7 +101,10 @@ def build_evaluation(runs: list[dict], classes: list[str], configs: list[str], p
         s = summarize(merged, None, None, None, price_in, price_out)
         s["final_check_pass"] = (all(f["success"] for f in finals) if finals else None)
         s["repeats"] = len(rs)
+        s["per_repeat"] = {k: [r["summary"][k] for r in rs] for k in
+                           ("acceptance_rate_pct", "compile_pass_rate_pct", "smell_reduction_pct", "classes_accepted")}
         per_config[name] = s
+    curves = attempt_curves(runs, configs, base.budget)
     matrix = []
     for q in classes:
         row = {"class": q, "configs": {}}
@@ -128,10 +131,32 @@ def build_evaluation(runs: list[dict], classes: list[str], configs: list[str], p
         "budget": base.budget, "repeats": max(r["repeat"] for r in runs), "classes": classes,
         "configs": configs, "labels": {c: LABELS.get(c, c) for c in configs},
         "descriptions": {c: DESCRIPTIONS.get(c, "") for c in configs},
-        "summaries": per_config, "matrix": matrix, "runs": [{k: r[k] for k in ("config", "repeat", "dir")}
+        "summaries": per_config, "matrix": matrix, "attempt_curves": curves, "runs": [{k: r[k] for k in ("config", "repeat", "dir")}
                                                             for r in runs],
         "price_in": price_in, "price_out": price_out, "elapsed_s": elapsed_s,
     }
+
+
+def attempt_curves(runs: list[dict], configs: list[str], budget: int) -> dict:
+    """Share of all considered classes accepted within k attempts, k = 1..budget, per configuration."""
+    out = {}
+    for name in configs:
+        res = [x for r in runs if r["config"] == name for x in r["results"]]
+        if not res:
+            continue
+        acc = [x["attempts"] for x in res if x["status"].startswith("accepted")]
+        out[name] = [round(100 * sum(1 for a in acc if a <= k) / len(res), 1) for k in range(1, budget + 1)]
+    return out
+
+
+def curves_from_folder(folder: Path, ev: dict) -> dict:
+    runs = []
+    for r in ev.get("runs", []):
+        f = Path(folder) / r["dir"] / "results.json"
+        if f.exists():
+            data = json.loads(f.read_text(encoding="utf-8"))
+            runs.append({**r, "results": data if isinstance(data, list) else data.get("results", [])})
+    return attempt_curves(runs, ev["configs"], ev["budget"])
 
 
 def write_evaluation(out: Path, ev: dict) -> None:
@@ -141,12 +166,22 @@ def write_evaluation(out: Path, ev: dict) -> None:
 
 
 def load_evaluation(folder: Path) -> dict:
-    return json.loads((Path(folder) / "evaluation.json").read_text(encoding="utf-8"))
+    ev = json.loads((Path(folder) / "evaluation.json").read_text(encoding="utf-8"))
+    if "attempt_curves" not in ev:  # evaluations made before this chart existed
+        ev["attempt_curves"] = curves_from_folder(folder, ev)
+    return ev
 
 
 # --------------------------------------------------------------------------- markdown
 def _v(x, suffix=""):
     return "n/a" if x is None else f"{x}{suffix}"
+
+
+def _range(s: dict, key: str) -> str:
+    vals = [v for v in s.get("per_repeat", {}).get(key, []) if v is not None]
+    if not vals:
+        return "n/a"
+    return f"{min(vals):g}% - {max(vals):g}% (runs: {', '.join(f'{v:g}' for v in vals)})"
 
 
 def evaluation_markdown(ev: dict) -> str:
@@ -163,6 +198,9 @@ def evaluation_markdown(ev: dict) -> str:
              head, sep,
              row("Classes attempted / accepted", lambda s: f"{s['classes_attempted']} / {s['classes_accepted']}"),
              row("Acceptance rate", lambda s: _v(s["acceptance_rate_pct"], "%")),
+             *([row("Acceptance per run (min-max)", lambda s: _range(s, "acceptance_rate_pct")),
+                row("Smell reduction per run (min-max)", lambda s: _range(s, "smell_reduction_pct"))]
+               if ev["repeats"] > 1 else []),
              row("Compile pass rate", lambda s: _v(s["compile_pass_rate_pct"], "%")),
              row("First-attempt compile rate", lambda s: _v(s["first_attempt_compile_rate_pct"], "%")),
              row("Unit-test pass rate", lambda s: _v(s["test_pass_rate_pct"], "%")),
@@ -180,6 +218,13 @@ def evaluation_markdown(ev: dict) -> str:
              "| Refactoring | " + " | ".join(L[c] for c in cs) + " |", sep]
     for t in REFACTORING_TYPES:
         lines.append(f"| {t} | " + " | ".join(str(S[c]["refactorings"].get(t, 0)) for c in cs) + " |")
+    curves = ev.get("attempt_curves") or {}
+    if curves:
+        k = max(len(v) for v in curves.values())
+        lines += ["", "## Accepted within k attempts (share of all classes)", "",
+                  "| Configuration | " + " | ".join(f"k={i}" for i in range(1, k + 1)) + " |",
+                  "|---|" + "---|" * k]
+        lines += [f"| {L[c]} | " + " | ".join(f"{v:g}%" for v in curves[c]) + " |" for c in cs if c in curves]
     lines += ["", "## Per class", "", "| Class | " + " | ".join(L[c] for c in cs) + " |", sep]
     for row_ in ev["matrix"]:
         cells = []
@@ -310,6 +355,22 @@ def render_html(ev: dict) -> str:
     refs = _grouped_bars(REFACTORING_TYPES, [L[c] for c in cs],
                          [[S[c]["refactorings"].get(t, 0) for c in cs] for t in REFACTORING_TYPES],
                          max_value=ref_max, unit="", title="Refactorings applied")
+    curves = ev.get("attempt_curves") or {}
+    attempts_html = ""
+    if curves:
+        k = max(len(v) for v in curves.values())
+        groups_k = [f"{i} attempt{'s' if i > 1 else ''}" for i in range(1, k + 1)]
+        chart = _grouped_bars(groups_k, [L[c] for c in cs],
+                              [[(curves[c][i] if c in curves and i < len(curves[c]) else None) for c in cs]
+                               for i in range(k)], title="Accepted within k attempts")
+        trows = "".join(f"<tr><td>{_e(L[c])}</td>" + "".join(f"<td>{v:g}%</td>" for v in curves[c]) + "</tr>"
+                        for c in cs if c in curves)
+        attempts_html = (f'<h2>How many attempts are needed?</h2><p class="note">Share of all classes accepted '
+                         f'within k attempts. The single agent has one attempt, so its share stays flat; every '
+                         f'gain after the first attempt comes from the Compiler/Tester feedback loop.</p>'
+                         f'<div class="card">{_legend(series_items)}{chart}<details><summary>Table view</summary>'
+                         f'<div class="scroll"><table><tr><th>Configuration</th>'
+                         + "".join(f"<th>{g}</th>" for g in groups_k) + f"</tr>{trows}</table></div></details></div>")
     rows = []
     for r in ev["matrix"]:
         e = r["configs"].get(main)
@@ -354,6 +415,8 @@ def render_html(ev: dict) -> str:
                          f'{"s" if e["attempts"] != 1 else ""} · smells {sm}{extra}{diff}</div></td>')
         class_rows.append(f"<tr><td class='cn'>{_e(r['class'].split('.')[-1])}</td>{''.join(cells)}</tr>")
     head_cells = "".join(f"<th>{_e(L[c])}</th>" for c in cs)
+    repeat_note = ("" if ev["repeats"] == 1 else f" Pooled over {ev['repeats']} runs. Acceptance per run: "
+                   + "; ".join(f"{_e(L[c])} {_e(_range(S[c], 'acceptance_rate_pct'))}" for c in cs) + ".")
     scripted = ev["provider"] == "scripted"
     banner = ('<div class="banner">Scripted model answers: this page demonstrates the evaluation pipeline. '
               'The numbers are not real LLM performance.</div>' if scripted else "")
@@ -361,7 +424,8 @@ def render_html(ev: dict) -> str:
     cost = m["estimated_cost_usd"]
     tiles = "".join([
         _tile(pct(m["acceptance_rate_pct"]), "classes refactored successfully",
-              f"{m['classes_accepted']} of {m['classes_attempted']} attempted"),
+              f"{m['classes_accepted']} of {m['classes_attempted']} attempted"
+              + (f" · runs {_range(m, 'acceptance_rate_pct').split(' (')[0]}" if ev["repeats"] > 1 else "")),
         _tile(pct(m["smell_reduction_pct"]), "fewer code smells", f"{m['smells_before']} → {m['smells_after']}"),
         _tile(f"{_e(m['avg_max_cc_before'])} → {_e(m['avg_max_cc_after'])}", "avg. max complexity",
               "cyclomatic, per class"),
@@ -415,9 +479,11 @@ a {{ color:var(--series-1); }} ul {{ padding-left:20px; }} .scroll {{ overflow-x
 <div class="tiles">{tiles}</div>
 
 <h2>Outcome by configuration</h2>
-<p class="note">Share of attempted classes. Smell reduction counts every attempted class; a rejected class keeps its original smells.</p>
+<p class="note">Share of attempted classes. Smell reduction counts every attempted class; a rejected class keeps its original smells.{repeat_note}</p>
 <div class="card">{_legend(series_items)}{outcome}
 <details><summary>Table view</summary><div class="scroll"><table><tr><th>Measure</th>{head_cells}</tr>{outcome_rows}</table></div></details></div>
+
+{attempts_html}
 
 <h2>Code smells per class: {_e(L[main])}</h2>
 <div class="card">{_legend([("Before", "--before"), ("After", "--series-1")])}{per_class_chart}</div>
