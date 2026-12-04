@@ -105,6 +105,13 @@ def build_evaluation(runs: list[dict], classes: list[str], configs: list[str], p
                            ("acceptance_rate_pct", "compile_pass_rate_pct", "smell_reduction_pct", "classes_accepted")}
         per_config[name] = s
     curves = attempt_curves(runs, configs, base.budget)
+    # use the resolved (fully qualified) names from the results; --classes may have used short names
+    seen = []
+    for r in runs:
+        for x in r["results"]:
+            if x["target_class"] not in seen:
+                seen.append(x["target_class"])
+    classes = seen or classes
     matrix = []
     for q in classes:
         row = {"class": q, "configs": {}}
@@ -167,9 +174,31 @@ def write_evaluation(out: Path, ev: dict) -> None:
 
 def load_evaluation(folder: Path) -> dict:
     ev = json.loads((Path(folder) / "evaluation.json").read_text(encoding="utf-8"))
-    if "attempt_curves" not in ev:  # evaluations made before this chart existed
-        ev["attempt_curves"] = curves_from_folder(folder, ev)
+    if "attempt_curves" not in ev or not any(r.get("configs") for r in ev.get("matrix", [])):
+        rebuilt = _rebuild_from_folder(folder, ev)
+        if rebuilt:
+            ev = rebuilt
     return ev
+
+
+def _rebuild_from_folder(folder: Path, ev: dict) -> dict | None:
+    """Recompute the comparison from the per-run results (for reports made by older versions)."""
+    runs = []
+    for r in ev.get("runs", []):
+        f = Path(folder) / r["dir"] / "results.json"
+        s = Path(folder) / r["dir"] / "summary.json"
+        if not f.exists() or not s.exists():
+            return None
+        data = json.loads(f.read_text(encoding="utf-8"))
+        runs.append({**r, "results": data if isinstance(data, list) else data.get("results", []),
+                     "summary": json.loads(s.read_text(encoding="utf-8"))})
+    if not runs:
+        return None
+    base = RunConfig(project=Path(ev["project"]), output=Path(folder), budget=ev["budget"])
+    new = build_evaluation(runs, ev["classes"], ev["configs"], ev["provider"], ev["model"], base,
+                           ev.get("price_in"), ev.get("price_out"), ev.get("elapsed_s", 0))
+    new["generated"] = ev.get("generated", new["generated"])
+    return new
 
 
 # --------------------------------------------------------------------------- markdown

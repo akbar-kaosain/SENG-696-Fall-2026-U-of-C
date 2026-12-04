@@ -86,3 +86,12 @@ def test_evaluation_multi_vs_single_writes_report(tmp_path):
     (out / "report.html").unlink()
     write_evaluation(out, load_evaluation(out))
     assert (out / "report.html").exists()
+
+
+@needs_java
+def test_short_class_names_fill_the_per_class_table(tmp_path):
+    from dataclasses import replace
+    cfg = replace(config(tmp_path), classes=["OrderService"])
+    ev = run_evaluation(cfg, ["multi"], scripted_factory(), log=lambda *_: None)
+    assert ev["matrix"] and ev["matrix"][0]["class"].endswith(".OrderService")
+    assert ev["matrix"][0]["configs"]["multi"]["status"] == "accepted"

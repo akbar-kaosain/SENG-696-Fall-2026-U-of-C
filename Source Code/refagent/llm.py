@@ -81,7 +81,12 @@ def _post_json(url: str, body: dict, headers: dict, timeout: int, retries: int) 
             detail = e.read().decode("utf-8", errors="replace")[:500]
             last_err = LLMError(f"HTTP {e.code} from {url}: {detail}")
             if e.code in (429, 500, 502, 503, 504, 529) and attempt < retries:
-                time.sleep(min(60, 2 ** attempt * 3))
+                wait = min(60, 2 ** attempt * 3)
+                try:  # rate limits say how long to wait
+                    wait = max(wait, min(120, float(e.headers.get("retry-after") or 0) + 1))
+                except (TypeError, ValueError):
+                    pass
+                time.sleep(wait)
                 continue
             raise last_err from e
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
@@ -139,7 +144,7 @@ class AnthropicLLM(LLMClient):
 
     def __init__(self, model: str = DEFAULT_MODELS["anthropic"], api_key: str | None = None,
                  base_url: str | None = None, temperature: float | None = None, max_tokens: int = 16000,
-                 timeout: int = 600, retries: int = 4) -> None:
+                 timeout: int = 600, retries: int = 8) -> None:
         super().__init__()
         self.model = model
         self.api_key = api_key if api_key is not None else (
