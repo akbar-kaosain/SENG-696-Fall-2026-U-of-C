@@ -85,6 +85,35 @@ class FatalRunError(RuntimeError):
     pass
 
 
+def message_summary(m: Message, limit: int = 1500) -> dict:
+    """A compact view of a message for live displays (no full source code)."""
+    c = m.content or {}
+    text = ""
+    if m.type == "RefactoringPlan" and isinstance(c.get("plan"), dict):
+        p = c["plan"]
+        parts = [p.get("class_instruction") or ""]
+        parts += [f"{x.get('name')}: {x.get('instruction', '')}" for x in p.get("methods", [])
+                  if isinstance(x, dict) and x.get("refactor", True)]
+        text = "\n".join(t for t in parts if t)
+    elif m.type == "NoRefactoringNeeded":
+        text = "The class does not need refactoring."
+    else:
+        for k in ("summary", "reason", "details"):
+            if c.get(k):
+                text = str(c[k])
+                break
+    extra = {}
+    if c.get("failing_tests"):
+        extra["failing_tests"] = c["failing_tests"][:10]
+    if c.get("tests_run") is not None:
+        extra["tests_run"] = c["tests_run"]
+    if m.type == "RefactoredCodeReady" and c.get("source"):
+        extra["lines"] = c["source"].count("\n") + 1
+    return {"id": m.id, "type": m.type, "performative": m.performative, "sender": m.sender,
+            "receiver": m.receiver, "target_class": m.target_class, "attempt": m.attempt_index + 1,
+            "timestamp": m.timestamp, "text": text[:limit], **extra}
+
+
 class RefactoringController:
     def __init__(self, cfg: RunConfig, llm: LLMClient, log=print) -> None:
         self.cfg = cfg
@@ -106,6 +135,21 @@ class RefactoringController:
         self.compiler = CompilerAgent(llm, self.backend, cfg.summarize_failures)
         self.tester = TestAgent(llm, self.backend, cfg.summarize_failures)
         self._baseline_tests: dict[tuple, bool] = {}
+        # live observers (the web UI): listener(event: dict) gets every message and progress step
+        self.listener = None
+        self.stop_requested = False
+        self.agent_stats: dict[str, dict] = {}
+        self.transcript.on_log = lambda m: self._emit("message", message=message_summary(m))
+
+    def _emit(self, kind: str, **data) -> None:
+        if self.listener:
+            try:
+                self.listener({"kind": kind, "time": time.time(), **data})
+            except Exception:  # an observer must never break a run
+                pass
+
+    def request_stop(self) -> None:
+        self.stop_requested = True
 
     # ------------------------------------------------------------- setup
     def _prepare_workspace(self) -> Path:
@@ -141,10 +185,20 @@ class RefactoringController:
                 "TestPass": "tests pass", "TestFixRequest": "tests fail, back to the Generator"}
 
     def _send(self, agent, msg: Message) -> Message:
+        if self.stop_requested:
+            raise FatalRunError("Stopped by the user.")
         self.transcript.log(msg)
+        self._emit("agent_start", agent=agent.name, target_class=msg.target_class, attempt=msg.attempt_index + 1)
         t0 = time.time()
         reply = agent.handle(msg)
+        took = time.time() - t0
+        st = self.agent_stats.setdefault(agent.name, {"messages": 0, "seconds": 0.0, "outcomes": {}})
+        st["messages"] += 1
+        st["seconds"] = round(st["seconds"] + took, 2)
+        st["outcomes"][reply.type] = st["outcomes"].get(reply.type, 0) + 1
         self.transcript.log(reply)
+        self._emit("agent_done", agent=agent.name, target_class=msg.target_class, outcome=reply.type,
+                   seconds=round(took, 1))
         note = self.PROGRESS.get(reply.type)
         if note:
             self.log(f"      {time.strftime('%H:%M:%S')}  {note} ({time.time() - t0:.0f}s)")
@@ -191,13 +245,18 @@ class RefactoringController:
                                 f"first. See {self.out / 'baseline_compile.log'}\n{base.excerpt(800)}{hint}")
         targets = self.select_classes()
         self.log(f"Target classes: {len(targets)}")
+        self._emit("run_start", targets=targets, backend=self.backend.name)
         for i, q in enumerate(targets, 1):
+            if self.stop_requested:
+                raise FatalRunError("Stopped by the user.")
             self.log(f"[{i}/{len(targets)}] {q}")
+            self._emit("class_start", index=i, total=len(targets), target_class=q)
             t0 = time.time()
             u0 = self.llm.total_usage()
             try:
                 res = self.run_class(q)
             except FatalRunError:
+                self._restore(q)
                 raise
             except LLMError as e:
                 self._restore(q)
@@ -215,8 +274,11 @@ class RefactoringController:
                      + (f", attempts={res.attempts}" if res.attempts else ""))
             self.results.append(res)
             self._save_results()
+            self._emit("class_done", result=asdict(res))
         if self.cfg.final_check and any(r.status.startswith("accepted") for r in self.results):
+            self._emit("final_check_start")
             self.final_check = self._run_full_suite()
+            self._emit("final_check", result=self.final_check)
             self.log(f"Final check, whole test suite on the refactored copy: "
                      f"{'PASS' if self.final_check['success'] else 'FAIL'} "
                      f"({self.final_check['tests_run']} tests)")

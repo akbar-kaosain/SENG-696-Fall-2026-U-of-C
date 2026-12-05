@@ -58,6 +58,7 @@ class Transcript:
         self.path = Path(path) if path else None
         self.messages: list[Message] = []
         self._ids: set[str] = set()
+        self.on_log = None  # optional observer, called with every new message
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -69,4 +70,6 @@ class Transcript:
         if self.path:
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(msg.to_dict(), ensure_ascii=False) + "\n")
+        if self.on_log:
+            self.on_log(msg)
         return msg

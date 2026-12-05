@@ -6,3 +6,4 @@ target/
 *.egg-info/
 .env
 refagent-eval/
+refagent-ui/

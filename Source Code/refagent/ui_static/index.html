@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RefAgent</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg:#f4f4f2; --surface:#ffffff; --surface-2:#f7f7f6; --border:rgba(11,11,11,.10); --border-strong:rgba(11,11,11,.22);
+  --text:#191919; --text-2:#666666; --grid:#e7e7e7; --axis:#c2c2c2;
+  --accent:#257de0; --accent-ink:#1b64be; --accent-soft:#e8f1fc;
+  --planner:#257de0; --generator:#f47230; --compiler:#00b894; --tester:#f2a600;
+  --good:#0aac23; --good-ink:#006c10; --good-soft:#e7f6e9; --bad:#dc3c3d; --bad-ink:#b42a2b; --bad-soft:#fcebeb;
+  --warn-ink:#8a5a00; --code-bg:#fbfbfa; --del:#fdecec; --ins:#e9f7ec; --del-strong:#f8d3d3; --ins-strong:#cfeed6;
+  --shadow:0 1px 2px rgba(0,0,0,.04), 0 2px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root { color-scheme: dark;
+    --bg:#111111; --surface:#191919; --surface-2:#202020; --border:rgba(255,255,255,.10); --border-strong:rgba(255,255,255,.24);
+    --text:#efefef; --text-2:#9c9c9c; --grid:#303030; --axis:#474747;
+    --accent:#338ced; --accent-ink:#84b9f3; --accent-soft:#17283d;
+    --planner:#338ced; --generator:#e76624; --compiler:#00a888; --tester:#d28e05;
+    --good:#53c556; --good-ink:#53c556; --good-soft:#15291a; --bad:#eb6263; --bad-ink:#eb6263; --bad-soft:#2e1818;
+    --warn-ink:#f2b84b; --code-bg:#151515; --del:#2c1717; --ins:#132717; --del-strong:#4a2020; --ins-strong:#1d4424;
+    --shadow:none; }
+}
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+button, input, select { font:inherit; color:inherit; }
+code, pre, .mono { font-family:ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace; }
+
+/* header */
+header { position:sticky; top:0; z-index:5; display:flex; align-items:center; gap:28px; padding:0 24px; height:56px;
+  background:var(--surface); border-bottom:1px solid var(--border); }
+.brand { display:flex; align-items:baseline; gap:10px; white-space:nowrap; }
+.brand b { font-size:17px; letter-spacing:-.01em; }
+.brand span { color:var(--text-2); font-size:13px; }
+nav { display:flex; gap:4px; height:100%; }
+nav button { border:0; background:none; padding:0 14px; height:100%; cursor:pointer; color:var(--text-2); font-weight:550;
+  border-bottom:2px solid transparent; }
+nav button.on { color:var(--text); border-bottom-color:var(--accent); }
+nav button:disabled { opacity:.4; cursor:default; }
+.hdr-right { margin-left:auto; color:var(--text-2); font-size:12px; }
+
+main { padding:20px 24px 48px; max-width:1500px; margin:0 auto; }
+.tab { display:none; } .tab.on { display:block; }
+.card { background:var(--surface); border:1px solid var(--border); border-radius:12px; box-shadow:var(--shadow); }
+.card > .hd { display:flex; align-items:center; gap:10px; padding:14px 16px 0; }
+.card > .hd h2 { font-size:15px; margin:0; }
+.card > .bd { padding:12px 16px 16px; }
+.muted { color:var(--text-2); } .small { font-size:12px; }
+h1 { font-size:22px; margin:0 0 2px; letter-spacing:-.01em; } h3 { font-size:14px; margin:0 0 6px; }
+
+/* run layout */
+.run-grid { display:grid; grid-template-columns:380px minmax(0,1fr); gap:16px; align-items:start; }
+@media (max-width:1100px) { .run-grid { grid-template-columns:1fr; } }
+.field { margin-bottom:14px; } .field > label { display:block; font-weight:600; font-size:12px; margin-bottom:5px; color:var(--text-2);
+  text-transform:uppercase; letter-spacing:.04em; }
+.input, select.input { width:100%; padding:7px 10px; border:1px solid var(--border-strong); border-radius:8px; background:var(--surface); }
+.input:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+.seg { display:flex; border:1px solid var(--border-strong); border-radius:8px; overflow:hidden; }
+.seg button { flex:1; border:0; background:var(--surface); padding:7px 8px; cursor:pointer; font-weight:550; color:var(--text-2); }
+.seg button + button { border-left:1px solid var(--border-strong); }
+.seg button.on { background:var(--accent-soft); color:var(--accent-ink); }
+.row { display:flex; gap:8px; align-items:center; }
+.btn { border:1px solid var(--border-strong); background:var(--surface); padding:7px 14px; border-radius:8px; cursor:pointer; font-weight:600; }
+.btn:hover:not(:disabled) { background:var(--surface-2); }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+.btn.primary:hover:not(:disabled) { background:var(--accent-ink); }
+.btn.danger { color:var(--bad-ink); }
+.btn:disabled { opacity:.45; cursor:default; }
+.btn.big { padding:10px 18px; font-size:15px; }
+a.btn { display:inline-block; text-decoration:none; color:var(--text); white-space:nowrap; }
+.note { font-size:12px; color:var(--text-2); margin-top:5px; }
+.dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:1px; background:var(--axis); }
+.dot.ok { background:var(--good); } .dot.bad { background:var(--bad); }
+.check-result { font-size:12px; margin-top:6px; }
+.ok-text { color:var(--good-ink); } .bad-text { color:var(--bad-ink); }
+
+/* class picker */
+.classes { border:1px solid var(--border); border-radius:8px; max-height:330px; overflow:auto; }
+.classes .cl { display:grid; grid-template-columns:22px 1fr auto; gap:6px; align-items:center; padding:6px 10px; border-bottom:1px solid var(--grid); cursor:pointer; }
+.classes .cl:last-child { border-bottom:0; }
+.classes .cl:hover { background:var(--surface-2); }
+.classes .cl.disabled { opacity:.5; cursor:default; }
+.cl .nm { font-weight:550; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cl .meta { font-size:11px; color:var(--text-2); }
+.badge { font-size:11px; font-weight:650; padding:1px 7px; border-radius:10px; background:var(--surface-2); border:1px solid var(--border); white-space:nowrap;
+  font-variant-numeric:tabular-nums; }
+.picker-tools { display:flex; justify-content:space-between; font-size:12px; margin:6px 0 0; color:var(--text-2); }
+.picker-tools a { color:var(--accent-ink); cursor:pointer; text-decoration:none; margin-left:10px; }
+
+/* pipeline */
+.pipe-wrap { padding:6px 10px 4px; }
+svg.pipe { width:100%; height:auto; display:block; }
+.node rect.box { fill:var(--surface-2); stroke:var(--border-strong); stroke-width:1.2; transition:all .25s; }
+.node .bar { transition:opacity .25s; }
+.node text { fill:var(--text); }
+.node .t1 { font-size:15px; font-weight:650; } .node .t2 { font-size:11.5px; fill:var(--text-2); } .node .t3 { font-size:11.5px; fill:var(--text-2); font-variant-numeric:tabular-nums; }
+.node.active rect.box { fill:var(--surface); stroke:var(--accent); stroke-width:2.5; }
+.node.active .pulse { opacity:1; animation:pulse 1.1s ease-in-out infinite; }
+.node .pulse { opacity:0; }
+.node.unused { opacity:.35; }
+@keyframes pulse { 0%,100% { r:5; opacity:1; } 50% { r:8; opacity:.35; } }
+.arrow { stroke:var(--axis); stroke-width:2; fill:none; transition:stroke .3s; }
+.arrowhead { fill:var(--axis); transition:fill .3s; }
+.arrow.flow { stroke:var(--accent); } .arrowhead.flow { fill:var(--accent); }
+.fb { stroke:var(--axis); stroke-width:2; fill:none; stroke-dasharray:5 5; transition:stroke .3s; }
+.fb.flash { stroke:var(--bad); stroke-width:3; stroke-dasharray:none; }
+.fbhead { fill:var(--axis); } .fbhead.flash { fill:var(--bad); }
+.fb-label { font-size:11.5px; fill:var(--text-2); } .fb-label.flash { fill:var(--bad-ink); font-weight:650; }
+.fbn { font-size:11.5px; font-weight:700; fill:var(--text); font-variant-numeric:tabular-nums; }
+.dim { opacity:.3; }
+
+.now { display:flex; align-items:center; gap:12px; padding:10px 16px; border-top:1px solid var(--border); min-height:48px; }
+.now .what { flex:1; } .now .what b { font-weight:650; }
+.spinner { width:14px; height:14px; border-radius:50%; border:2px solid var(--grid); border-top-color:var(--accent); animation:spin .9s linear infinite; display:none; }
+.spinner.on { display:inline-block; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.status-pill { margin-left:auto; font-size:12px; font-weight:650; padding:2px 10px; border-radius:20px; background:var(--surface-2); border:1px solid var(--border); }
+.status-pill.running { color:var(--accent-ink); background:var(--accent-soft); border-color:transparent; }
+.status-pill.done { color:var(--good-ink); background:var(--good-soft); border-color:transparent; }
+.status-pill.error, .status-pill.stopped { color:var(--bad-ink); background:var(--bad-soft); border-color:transparent; }
+.progress { height:6px; background:var(--grid); border-radius:4px; overflow:hidden; width:160px; }
+.progress > i { display:block; height:100%; width:0; background:var(--accent); border-radius:4px; transition:width .4s; }
+
+.chips { display:flex; flex-wrap:wrap; gap:6px; padding:0 16px 14px; }
+.chip { font-size:12px; padding:3px 10px; border-radius:20px; border:1px solid var(--border); background:var(--surface-2); white-space:nowrap; }
+.chip.running { border-color:var(--accent); color:var(--accent-ink); background:var(--accent-soft); }
+.chip.accepted { color:var(--good-ink); background:var(--good-soft); border-color:transparent; }
+.chip.rejected, .chip.failed { color:var(--bad-ink); background:var(--bad-soft); border-color:transparent; }
+.chip.skipped { color:var(--text-2); }
+
+/* message log */
+.log { max-height:420px; overflow:auto; border-top:1px solid var(--border); }
+.msg { display:grid; grid-template-columns:62px 190px 86px 1fr; gap:10px; padding:7px 16px; border-bottom:1px solid var(--grid); align-items:baseline; cursor:pointer; }
+.msg:hover { background:var(--surface-2); }
+.msg .tm { font-size:11.5px; color:var(--text-2); font-variant-numeric:tabular-nums; }
+.msg .who { font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.msg .who i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:5px; vertical-align:0; }
+.perf { font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.03em; color:var(--text-2); }
+.perf.failure { color:var(--bad-ink); }
+.msg .body { min-width:0; } .msg .ty { font-weight:600; }
+.msg .tx { color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:12.5px; }
+.msg.open .tx { white-space:pre-wrap; overflow:visible; }
+.msg.cls { background:var(--surface-2); cursor:default; grid-template-columns:64px 1fr; font-weight:650; }
+.empty { padding:28px 16px; text-align:center; color:var(--text-2); }
+details.syslog { padding:8px 16px 12px; border-top:1px solid var(--border); }
+details.syslog summary { cursor:pointer; color:var(--text-2); font-size:12px; }
+details.syslog pre { font-size:11.5px; max-height:200px; overflow:auto; margin:8px 0 0; white-space:pre-wrap; color:var(--text-2); }
+
+/* results */
+.res-head { display:flex; align-items:flex-end; gap:16px; margin:2px 0 16px; flex-wrap:wrap; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:18px; }
+.tile { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px 16px; box-shadow:var(--shadow); }
+.tile .v { font-size:26px; font-weight:700; letter-spacing:-.01em; font-variant-numeric:tabular-nums; line-height:1.2; }
+.tile .l { font-size:13px; } .tile .s { font-size:12px; color:var(--text-2); }
+.section-title { font-size:16px; margin:22px 0 10px; }
+.agents { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+@media (max-width:1100px) { .agents { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+.agent { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:0 0 12px; box-shadow:var(--shadow); overflow:hidden; display:flex; flex-direction:column; }
+.agent .top { height:4px; }
+.agent .nm { padding:12px 16px 0; font-weight:700; font-size:15px; display:flex; align-items:center; gap:8px; }
+.agent .nm i { width:10px; height:10px; border-radius:3px; display:inline-block; }
+.agent .role { padding:0 16px; font-size:12px; color:var(--text-2); }
+.agent .big { padding:10px 16px 0; font-size:30px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.1; }
+.agent .what { padding:0 16px; font-size:13px; }
+.agent .sub { padding:6px 16px 0; font-size:12px; color:var(--text-2); flex:1; }
+.agent .foot { margin:10px 16px 0; padding-top:8px; border-top:1px solid var(--grid); font-size:12px; color:var(--text-2); font-variant-numeric:tabular-nums; }
+.agent.unused { opacity:.5; }
+.loopcard { margin-top:12px; background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px 16px; display:flex; gap:24px; flex-wrap:wrap; box-shadow:var(--shadow); }
+.loopcard > div { flex:1; min-width:240px; } .loopcard .v { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
+.timebar { display:flex; height:22px; gap:2px; margin:8px 0 6px; }
+.timebar > i { display:block; height:100%; min-width:2px; }
+.timebar > i:first-child { border-radius:4px 0 0 4px; } .timebar > i:last-child { border-radius:0 4px 4px 0; }
+.legend { display:flex; flex-wrap:wrap; gap:16px; font-size:12px; color:var(--text); }
+.legend span i { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px; }
+
+table.t { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+table.t th, table.t td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--grid); vertical-align:top; }
+table.t th { font-weight:600; color:var(--text-2); font-size:12px; border-bottom-color:var(--axis); white-space:nowrap; }
+table.t tr.click { cursor:pointer; } table.t tr.click:hover td { background:var(--surface-2); }
+table.t tr.sel td { background:var(--accent-soft); }
+.st { font-weight:650; white-space:nowrap; } .st.ok { color:var(--good-ink); } .st.bad { color:var(--bad-ink); } .st.mut { color:var(--text-2); } .st.warn { color:var(--warn-ink); }
+.better { color:var(--good-ink); font-weight:600; } .worse { color:var(--bad-ink); font-weight:600; }
+
+/* class detail */
+.detail { margin-top:14px; }
+.detail-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:16px; }
+@media (max-width:1100px) { .detail-grid { grid-template-columns:1fr; } }
+.steps { position:relative; }
+.step { display:grid; grid-template-columns:18px 1fr; gap:10px; padding:6px 0; }
+.step .mk { width:12px; height:12px; border-radius:50%; margin-top:4px; border:2px solid var(--surface); box-shadow:0 0 0 1px var(--border-strong); }
+.step .h { font-weight:600; font-size:13px; } .step .h small { font-weight:500; color:var(--text-2); }
+.step .x { font-size:12.5px; color:var(--text-2); white-space:pre-wrap; max-height:150px; overflow:auto; }
+.attempt-h { font-size:12px; font-weight:700; color:var(--text-2); text-transform:uppercase; letter-spacing:.04em; margin:10px 0 2px; }
+.mtable td:nth-child(n+2), .mtable th:nth-child(n+2) { text-align:right; }
+.diff { border:1px solid var(--border); border-radius:8px; overflow:auto; max-height:620px; background:var(--code-bg); }
+table.d { border-collapse:collapse; width:100%; font-size:12px; line-height:1.45; table-layout:fixed; }
+table.d td { padding:0 8px; white-space:pre; overflow:hidden; text-overflow:ellipsis; vertical-align:top; }
+table.d td.n { width:44px; text-align:right; color:var(--text-2); user-select:none; padding-right:6px; }
+table.d td.c { width:calc(50% - 44px); }
+table.d tr.ch td.l { background:var(--del); } table.d tr.ch td.r { background:var(--ins); }
+table.d tr.ch td.l.e, table.d tr.ch td.r.e { background:transparent; }
+table.d tr.fold td { background:var(--surface-2); color:var(--text-2); text-align:center; font-family:system-ui; font-size:11.5px; padding:2px; }
+table.d thead td { position:sticky; top:0; background:var(--surface-2); font-family:system-ui; font-weight:650; padding:6px 8px; border-bottom:1px solid var(--border); white-space:nowrap; }
+
+/* experiments */
+.exp-list { display:grid; gap:14px; }
+.exp .hd { flex-wrap:wrap; }
+.exp .hd .m { font-size:12px; color:var(--text-2); }
+.cmp td.big { font-size:15px; font-weight:700; }
+.toast { position:fixed; right:20px; bottom:20px; background:var(--text); color:var(--surface); padding:12px 16px; border-radius:10px;
+  display:none; align-items:center; gap:12px; box-shadow:0 6px 24px rgba(0,0,0,.2); z-index:20; }
+.toast.on { display:flex; } .toast button { background:var(--surface); color:var(--text); border:0; padding:6px 12px; border-radius:7px; font-weight:650; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>RefAgent</b><span>multi-agent refactoring for Java</span></div>
+  <nav>
+    <button data-tab="run" class="on">Run</button>
+    <button data-tab="results" id="tabResults" disabled>Results</button>
+    <button data-tab="experiments">Experiments</button>
+  </nav>
+  <div class="hdr-right" id="hdrRight"></div>
+</header>
+
+<main>
+<!-- ============================================================ RUN -->
+<section class="tab on" id="tab-run">
+  <div class="run-grid">
+    <div class="card" id="setup">
+      <div class="hd"><h2>Setup</h2></div>
+      <div class="bd">
+        <div class="field">
+          <label for="project">Java project</label>
+          <select class="input" id="project"></select>
+          <input class="input" id="projectPath" placeholder="or a path to another Java project" style="margin-top:6px">
+        </div>
+        <div class="field">
+          <label>Model</label>
+          <div class="seg" id="provider">
+            <button data-v="ollama" class="on">Ollama (local, free)</button>
+            <button data-v="anthropic">Claude (API)</button>
+          </div>
+          <select class="input" id="model" style="margin-top:6px"></select>
+          <div class="note" id="providerNote"></div>
+          <div id="keyBox" style="display:none;margin-top:8px">
+            <input class="input" id="apiKey" type="password" autocomplete="off" placeholder="Claude API key (sk-ant-...)">
+            <div class="note">Kept in memory for this run only; never saved to disk.</div>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn" id="checkBtn">Test connection</button>
+            <span class="check-result" id="checkResult"></span>
+          </div>
+        </div>
+        <div class="field">
+          <label>Configuration</label>
+          <div class="seg" id="mode">
+            <button data-v="multi" class="on">4 agents</button>
+            <button data-v="single">Single agent (baseline)</button>
+          </div>
+          <div class="note" id="modeNote"></div>
+        </div>
+        <div class="field">
+          <label for="budget">Attempts per class</label>
+          <input class="input" id="budget" type="number" min="1" max="20" value="5" style="width:90px">
+          <span class="note" id="budgetNote">Compile and test failures share this budget.</span>
+        </div>
+        <div class="field">
+          <label>Classes to refactor</label>
+          <div class="classes" id="classes"><div class="empty">Loading…</div></div>
+          <div class="picker-tools"><span id="selCount"></span><span><a id="selAll">all</a><a id="selNone">none</a></span></div>
+        </div>
+        <div class="row">
+          <button class="btn primary big" id="startBtn">Start refactoring</button>
+          <button class="btn danger" id="stopBtn" disabled>Stop</button>
+        </div>
+        <div class="check-result bad-text" id="startErr"></div>
+      </div>
+    </div>
+
+    <div style="display:grid;gap:16px;min-width:0">
+      <div class="card">
+        <div class="hd"><h2>Agents</h2><span class="muted small" id="pipeCaption">Messages flow left to right; failures go back to the Generator.</span>
+          <span class="status-pill" id="statusPill">Idle</span></div>
+        <div class="pipe-wrap">
+          <svg class="pipe" viewBox="0 0 900 240" id="pipe" role="img" aria-label="Agent pipeline">
+            <defs></defs>
+            <!-- forward arrows -->
+            <g id="fwd"></g>
+            <!-- feedback arcs -->
+            <path id="fbC" class="fb" d="M565 116 C565 168, 335 168, 335 122"/>
+            <path id="fbCh" class="fbhead" d="M329 124 L335 114 L341 124 Z"/>
+            <text id="fbCl" class="fb-label" x="450" y="176" text-anchor="middle">compile errors <tspan id="fbCn" class="fbn"></tspan></text>
+            <path id="fbT" class="fb" d="M795 116 C795 236, 305 236, 305 122"/>
+            <path id="fbTh" class="fbhead" d="M299 124 L305 114 L311 124 Z"/>
+            <text id="fbTl" class="fb-label" x="550" y="226" text-anchor="middle">test failures (behaviour changed) <tspan id="fbTn" class="fbn"></tspan></text>
+            <g id="nodes"></g>
+          </svg>
+        </div>
+        <div class="now">
+          <span class="spinner" id="spinner"></span>
+          <div class="what" id="nowText"><span class="muted">Choose classes and press <b>Start refactoring</b>.</span></div>
+          <span class="muted small" id="progText"></span>
+          <div class="progress"><i id="progBar"></i></div>
+        </div>
+        <div class="chips" id="chips"></div>
+      </div>
+
+      <div class="card">
+        <div class="hd"><h2>Messages between agents</h2><span class="muted small">FIPA-ACL performatives · click a row to expand</span></div>
+        <div class="log" id="log"><div class="empty">No messages yet.</div></div>
+        <details class="syslog"><summary>System log</summary><pre id="syslog"></pre></details>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ RESULTS -->
+<section class="tab" id="tab-results">
+  <div id="resultsBody"><div class="empty">Run something first.</div></div>
+</section>
+
+<!-- ============================================================ EXPERIMENTS -->
+<section class="tab" id="tab-experiments">
+  <div class="res-head"><div><h1>Experiments</h1>
+    <div class="muted">Saved evaluations from <code>python -m refagent evaluate</code> (folder <code>refagent-eval</code>).</div></div></div>
+  <div id="expBody"><div class="empty">Loading…</div></div>
+</section>
+</main>
+
+<div class="toast" id="toast"><span id="toastText"></span><button id="toastBtn">See results</button></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (v, d = 1) => v == null ? "n/a" : (Math.round(v * 10 ** d) / 10 ** d).toLocaleString();
+const pct = v => v == null ? "n/a" : `${fmt(v)}%`;
+const short = q => String(q || "").split(".").pop();
+const AG = {
+  PlannerAgent:   {key: "planner",   name: "Planner",   role: "plans the refactoring",      color: "var(--planner)"},
+  RefactoringGeneratorAgent: {key: "generator", name: "Generator", role: "rewrites the class", color: "var(--generator)"},
+  CompilerAgent:  {key: "compiler",  name: "Compiler",  role: "builds the project",         color: "var(--compiler)"},
+  TestAgent:      {key: "tester",    name: "Tester",    role: "runs the unit tests",        color: "var(--tester)"},
+  Controller:     {key: "controller", name: "Controller", role: "", color: "var(--axis)"},
+};
+const agentName = a => (AG[a] || {name: a}).name;
+const STATUS = {
+  accepted: ["ok", "✓ accepted"], accepted_unverified: ["warn", "! accepted (no tests)"], rejected: ["bad", "✗ rejected"],
+  skipped_no_refactoring_needed: ["mut", "– already clean"], skipped_no_tests: ["mut", "– no tests"],
+  skipped_too_large: ["mut", "– too large"], skipped_baseline_tests_fail: ["mut", "– tests fail on original"],
+  planning_failed: ["bad", "✗ planning failed"], tool_failure: ["bad", "✗ tool error"], llm_error: ["bad", "✗ model error"],
+};
+async function api(path, body) {
+  const opt = body ? {method: "POST", headers: {"Content-Type": "application/json", "X-RefAgent": "1"}, body: JSON.stringify(body)} : {};
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({error: `HTTP ${r.status}`}));
+  if (!r.ok && !j.error) j.error = `HTTP ${r.status}`;
+  return j;
+}
+
+/* ------------------------------------------------------------------ state */
+const S = {info: null, provider: "ollama", mode: "multi", classes: [], selected: new Set(), run: null, since: 0,
+           counters: {}, fb: {compile: 0, test: 0}, timer: null, report: null, classStates: {}, total: 0, done: 0,
+           detail: null, budget: 5, dev: new URLSearchParams(location.search).has("dev")};
+
+/* ------------------------------------------------------------------ tabs */
+$$("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(t) {
+  $$("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  $$(".tab").forEach(s => s.classList.toggle("on", s.id === "tab-" + t));
+  if (t === "experiments") loadExperiments();
+  if (t === "results") renderResults();
+}
+
+/* ------------------------------------------------------------------ pipeline diagram */
+function buildPipeline() {
+  const xs = [20, 250, 480, 710], names = ["PlannerAgent", "RefactoringGeneratorAgent", "CompilerAgent", "TestAgent"];
+  const g = $("#nodes"), f = $("#fwd");
+  g.innerHTML = names.map((n, i) => {
+    const a = AG[n], x = xs[i];
+    return `<g class="node" id="n-${a.key}" transform="translate(${x},28)">
+      <rect class="box" width="170" height="88" rx="12"/>
+      <rect class="bar" width="170" height="5" rx="2" style="fill:${a.color}" clip-path="inset(0 round 12px 12px 0 0)"/>
+      <circle class="pulse" cx="152" cy="22" r="5" style="fill:var(--accent)"/>
+      <text class="t1" x="16" y="34">${a.name}</text>
+      <text class="t2" x="16" y="54">${a.role}</text>
+      <text class="t3" x="16" y="75" id="c-${a.key}">idle</text></g>`;
+  }).join("");
+  f.innerHTML = [0, 1, 2].map(i => {
+    const x1 = xs[i] + 172, x2 = xs[i + 1] - 4;
+    return `<line class="arrow" id="a${i}" x1="${x1}" y1="72" x2="${x2 - 6}" y2="72"/>
+            <path class="arrowhead" id="ah${i}" d="M${x2 - 8} 66 L${x2} 72 L${x2 - 8} 78 Z"/>`;
+  }).join("") + `<text x="${xs[3] + 85}" y="16" text-anchor="middle" class="fb-label" id="acceptLbl">tests pass → class accepted</text>`;
+  const lbl = ["plan", "candidate", "compiles"];
+  f.innerHTML += [0, 1, 2].map(i => `<text class="fb-label" x="${xs[i] + 200}" y="64" text-anchor="middle">${lbl[i]}</text>`).join("");
+}
+function setActive(agent) {
+  $$(".node").forEach(n => n.classList.remove("active"));
+  $$(".arrow, .arrowhead").forEach(n => n.classList.remove("flow"));
+  if (!agent || !AG[agent]) return;
+  const el = $(`#n-${AG[agent].key}`);
+  if (el) el.classList.add("active");
+  const idx = ["RefactoringGeneratorAgent", "CompilerAgent", "TestAgent"].indexOf(agent);
+  if (idx >= 0 && S.mode !== "single" || idx > 0) { $(`#a${idx}`)?.classList.add("flow"); $(`#ah${idx}`)?.classList.add("flow"); }
+}
+function flash(kind) {
+  const ids = kind === "compile" ? ["#fbC", "#fbCh", "#fbCl"] : ["#fbT", "#fbTh", "#fbTl"];
+  ids.forEach(i => $(i).classList.add("flash"));
+  setTimeout(() => ids.forEach(i => $(i).classList.remove("flash")), 2600);
+}
+function updateCounters() {
+  for (const [name, a] of Object.entries(AG)) {
+    if (a.key === "controller") continue;
+    const c = S.counters[name];
+    const el = $(`#c-${a.key}`);
+    if (!el) continue;
+    if (S.mode === "single" && a.key === "planner") { el.textContent = "not used (baseline)"; continue; }
+    el.textContent = c ? `${c.n} step${c.n === 1 ? "" : "s"} · ${fmt(c.s, 0)} s` : "idle";
+  }
+  $("#fbCn").textContent = S.fb.compile ? `× ${S.fb.compile}` : "";
+  $("#fbTn").textContent = S.fb.test ? `× ${S.fb.test}` : "";
+  $("#n-planner").classList.toggle("unused", S.mode === "single");
+  ["#fbC", "#fbCh", "#fbCl", "#fbT", "#fbTh", "#fbTl"].forEach(i => $(i).classList.toggle("dim", S.mode === "single"));
+}
+
+/* ------------------------------------------------------------------ setup */
+async function init() {
+  buildPipeline();
+  const info = await api("/api/info");
+  S.info = info;
+  $("#hdrRight").textContent = `v${info.version} · ${info.root}`;
+  $("#project").innerHTML = info.projects.map(p => `<option value="${esc(p.path)}"${p.name === "benchmark" ? " selected" : ""}>${esc(p.name)}</option>`).join("")
+    + (S.dev ? "" : "");
+  $("#project").onchange = () => { $("#projectPath").value = ""; loadClasses(); };
+  $("#projectPath").onchange = loadClasses;
+  if (info.anthropic_key_in_env) $("#apiKey").placeholder = "Using ANTHROPIC_API_KEY from the environment (or paste another key)";
+  if (S.dev) $("#provider").insertAdjacentHTML("beforeend", `<button data-v="scripted">Scripted (dev)</button>`);
+  $$("#provider button").forEach(b => b.onclick = () => setProvider(b.dataset.v));
+  $$("#mode button").forEach(b => b.onclick = () => setMode(b.dataset.v));
+  $("#checkBtn").onclick = checkLLM;
+  $("#startBtn").onclick = start;
+  $("#stopBtn").onclick = () => api("/api/stop", {});
+  $("#selAll").onclick = () => { S.classes.filter(c => c.tests).forEach(c => S.selected.add(c.class)); renderClasses(); };
+  $("#selNone").onclick = () => { S.selected.clear(); renderClasses(); };
+  $("#toastBtn").onclick = () => { $("#toast").classList.remove("on"); showTab("results"); };
+  setProvider(info.ollama.running || !info.anthropic_key_in_env ? "ollama" : "anthropic");
+  setMode("multi");
+  await loadClasses();
+  updateCounters();
+  if (info.current) attach(info.current.id, info.current);
+}
+function setProvider(p) {
+  S.provider = p;
+  $$("#provider button").forEach(b => b.classList.toggle("on", b.dataset.v === p));
+  $("#keyBox").style.display = p === "anthropic" ? "" : "none";
+  const models = p === "ollama" ? [...new Set([...(S.info.ollama.models || []), ...S.info.models.ollama])]
+               : p === "anthropic" ? S.info.models.anthropic : ["scripted"];
+  const def = p === "ollama" ? (S.info.ollama.models.find(m => m.startsWith("qwen2.5-coder")) || "qwen2.5-coder:7b") : models[0];
+  $("#model").innerHTML = models.map(m => `<option${m === def ? " selected" : ""}>${esc(m)}</option>`).join("");
+  $("#providerNote").innerHTML = p === "ollama"
+    ? (S.info.ollama.running ? `<span class="dot ok"></span>Ollama is running (${S.info.ollama.models.length} models installed).`
+                             : `<span class="dot bad"></span>Ollama is not running. Start the Ollama app first.`)
+    : p === "anthropic" ? `About $0.03 per class with Sonnet, much less with Haiku.` : "Replays recorded answers (for testing).";
+  $("#checkResult").textContent = "";
+}
+function setMode(m) {
+  S.mode = m;
+  $$("#mode button").forEach(b => b.classList.toggle("on", b.dataset.v === m));
+  $("#modeNote").textContent = m === "multi"
+    ? "Planner → Generator → Compiler → Tester, with compile/test failures fed back to the Generator."
+    : "Baseline for comparison: one model call rewrites the class; no Planner, no feedback, one attempt.";
+  $("#budget").disabled = m === "single";
+  $("#budgetNote").textContent = m === "single" ? "Single agent: always 1 attempt." : "Compile and test failures share this budget.";
+  if (!S.run || ["done", "stopped", "error"].includes(S.runStatus)) { S.counters = {}; S.fb = {compile: 0, test: 0}; }
+  updateCounters();
+}
+async function loadClasses() {
+  const project = $("#projectPath").value.trim() || $("#project").value;
+  $("#classes").innerHTML = `<div class="empty">Analysing…</div>`;
+  const r = await api(`/api/analyze?project=${encodeURIComponent(project)}`);
+  if (r.error) { $("#classes").innerHTML = `<div class="empty bad-text">${esc(r.error)}</div>`; S.classes = []; return; }
+  S.classes = r.classes;
+  S.selected = new Set(S.classes.filter(c => c.name === "GradeCalculator" && c.tests).map(c => c.class));
+  if (!S.selected.size && S.classes.find(c => c.tests && c.smells)) S.selected.add(S.classes.find(c => c.tests && c.smells).class);
+  renderClasses();
+}
+function renderClasses() {
+  $("#classes").innerHTML = S.classes.length ? S.classes.map(c => `
+    <div class="cl${c.tests ? "" : " disabled"}" data-q="${esc(c.class)}" title="${esc(c.smell_types.join(", "))}">
+      <input type="checkbox" ${S.selected.has(c.class) ? "checked" : ""} ${c.tests ? "" : "disabled"} tabindex="-1">
+      <div style="min-width:0"><div class="nm">${esc(c.name)}</div>
+        <div class="meta">max complexity ${c.maxCC} · ${c.LOC} lines · ${c.tests ? c.tests + " test class" + (c.tests > 1 ? "es" : "") : "no tests"}</div></div>
+      <span class="badge">${c.smells} smell${c.smells === 1 ? "" : "s"}</span></div>`).join("")
+    : `<div class="empty">No Java classes found.</div>`;
+  $$("#classes .cl").forEach(el => el.onclick = () => {
+    const q = el.dataset.q, c = S.classes.find(x => x.class === q);
+    if (!c.tests || isRunning()) return;
+    S.selected.has(q) ? S.selected.delete(q) : S.selected.add(q);
+    renderClasses();
+  });
+  const n = S.selected.size;
+  $("#selCount").textContent = `${n} selected` + (S.provider === "ollama" && n > 3 ? " · ~3–15 min per class locally" : "");
+}
+async function checkLLM() {
+  $("#checkResult").className = "check-result muted"; $("#checkResult").textContent = "Contacting the model…";
+  const r = await api("/api/check-llm", {provider: S.provider, model: $("#model").value, api_key: $("#apiKey").value.trim()});
+  $("#checkResult").className = "check-result " + (r.ok ? "ok-text" : "bad-text");
+  $("#checkResult").textContent = r.ok ? `✓ ${r.model} answered in ${r.seconds} s` : `✗ ${r.error}`.slice(0, 300);
+}
+const isRunning = () => ["starting", "running", "stopping"].includes(S.runStatus);
+
+/* ------------------------------------------------------------------ run */
+async function start() {
+  $("#startErr").textContent = "";
+  if (!S.selected.size) { $("#startErr").textContent = "Select at least one class."; return; }
+  const body = {project: $("#projectPath").value.trim() || $("#project").value, provider: S.provider, model: $("#model").value,
+                api_key: $("#apiKey").value.trim(), classes: [...S.selected], budget: +$("#budget").value || 5, mode: S.mode};
+  if (S.provider === "scripted") body.script = "examples/demo_script.json";
+  const r = await api("/api/run", body);
+  if (r.error) { $("#startErr").textContent = r.error; return; }
+  attach(r.run);
+}
+function attach(id, st) {
+  S.run = id; S.since = 0; S.counters = {}; S.fb = {compile: 0, test: 0}; S.classStates = {}; S.report = null; S.detail = null;
+  S.done = 0; S.total = 0; S.runStatus = "starting"; S.lastClass = null;
+  if (st && st.params) { S.mode = st.params.mode; setMode(S.mode); }
+  $("#log").innerHTML = ""; $("#syslog").textContent = ""; $("#chips").innerHTML = "";
+  $("#tabResults").disabled = true;
+  setRunning(true);
+  clearInterval(S.timer);
+  S.timer = setInterval(poll, 700);
+  poll();
+}
+function setRunning(on) {
+  $("#startBtn").disabled = on; $("#stopBtn").disabled = !on;
+  $$("#setup input, #setup select, #setup .seg button, #checkBtn").forEach(e => e.disabled = on);
+  if (!on) $("#budget").disabled = S.mode === "single";
+  $("#spinner").classList.toggle("on", on);
+}
+let polling = false;
+async function poll() {
+  if (polling || !S.run) return;
+  polling = true;
+  try {
+    const r = await api(`/api/events?run=${S.run}&since=${S.since}`);
+    if (r.error) return;
+    for (const ev of r.events) handle(ev);
+    S.since += r.events.length;
+    setStatus(r.state.status);
+    if (["done", "stopped", "error"].includes(r.state.status) && r.events.some(e => e.kind === "run_end") ) finish(r.state);
+    else if (["done", "stopped", "error"].includes(r.state.status) && S.since && !r.events.length && S.ended) finish(r.state);
+  } finally { polling = false; }
+}
+function setStatus(st) {
+  S.runStatus = st;
+  const p = $("#statusPill");
+  const label = {starting: "Starting", running: "Running", stopping: "Stopping…", done: "Finished", stopped: "Stopped", error: "Error"}[st] || st;
+  p.textContent = label; p.className = "status-pill " + ({starting: "running", stopping: "running"}[st] || st);
+}
+const NOW = {
+  PlannerAgent: c => `<b>Planner</b> is analysing <b>${esc(c)}</b> and writing a refactoring plan…`,
+  RefactoringGeneratorAgent: (c, a) => `<b>Generator</b> is rewriting <b>${esc(c)}</b>${S.budgetNow > 1 ? ` (attempt ${a} of ${S.budgetNow})` : ""}…`,
+  CompilerAgent: c => `<b>Compiler</b> is building the project with the new <b>${esc(c)}</b>…`,
+  TestAgent: c => `<b>Tester</b> is running the unit tests for <b>${esc(c)}</b>…`,
+};
+function handle(ev) {
+  switch (ev.kind) {
+    case "log":
+      $("#syslog").textContent += ev.text + "\n";
+      if (/^Build backend|^Workspace/.test(ev.text) === false && /Stopped|problem|not compile/i.test(ev.text)) $("#nowText").innerHTML = esc(ev.text);
+      break;
+    case "run_start":
+      S.total = ev.targets.length; S.budgetNow = S.mode === "single" ? 1 : (+$("#budget").value || 5);
+      $("#chips").innerHTML = ev.targets.map(q => `<span class="chip" id="chip-${cssId(q)}">${esc(short(q))}</span>`).join("");
+      progress();
+      break;
+    case "class_start":
+      S.lastClass = ev.target_class;
+      $$(".chip.running").forEach(c => c.classList.remove("running"));
+      $(`#chip-${cssId(ev.target_class)}`)?.classList.add("running");
+      addLogRow(`<div class="tm">${clock(ev.time)}</div><div>Class ${ev.index} of ${ev.total}: ${esc(short(ev.target_class))}</div>`, "cls");
+      $("#nowText").innerHTML = `Preparing <b>${esc(short(ev.target_class))}</b> (checking that its tests pass on the original)…`;
+      break;
+    case "agent_start":
+      setActive(ev.agent);
+      $("#nowText").innerHTML = (NOW[ev.agent] || (() => esc(ev.agent)))(short(ev.target_class), ev.attempt);
+      break;
+    case "agent_done": {
+      const c = S.counters[ev.agent] = S.counters[ev.agent] || {n: 0, s: 0};
+      c.n++; c.s += ev.seconds;
+      if (ev.outcome === "CompileFixRequest") { S.fb.compile++; flash("compile"); }
+      if (ev.outcome === "TestFixRequest") { S.fb.test++; flash("test"); }
+      setActive(null); updateCounters();
+      break;
+    }
+    case "message": addMessage(ev.message); break;
+    case "class_done": {
+      const r = ev.result, [cls, txt] = STATUS[r.status] || ["mut", r.status];
+      S.classStates[r.target_class] = r; S.done++; progress();
+      const chip = $(`#chip-${cssId(r.target_class)}`);
+      if (chip) { chip.className = "chip " + (cls === "ok" ? "accepted" : cls === "bad" ? "rejected" : "skipped"); chip.textContent = `${short(r.target_class)} ${txt.split(" ")[0]}`; }
+      const sm = r.smells_after != null ? ` · smells ${r.smells_before} → ${r.smells_after}` : "";
+      $("#nowText").innerHTML = `<b>${esc(short(r.target_class))}</b>: ${esc(txt)}${r.attempts ? ` after ${r.attempts} attempt${r.attempts > 1 ? "s" : ""}` : ""}${sm}`;
+      break;
+    }
+    case "final_check_start": setActive(null); $("#nowText").innerHTML = `Running the <b>whole test suite</b> on the refactored project…`; break;
+    case "final_check":
+      $("#nowText").innerHTML = ev.result.success ? `<span class="ok-text">✓ Whole test suite passes (${ev.result.tests_run ?? "?"} tests)</span>`
+                                                  : `<span class="bad-text">✗ Whole test suite fails</span>`;
+      break;
+    case "run_end": S.ended = true; break;
+  }
+}
+function finish(st) {
+  clearInterval(S.timer); S.timer = null;
+  setRunning(false); setActive(null);
+  $$(".chip.running").forEach(c => c.classList.remove("running"));
+  const accepted = Object.values(S.classStates).filter(r => r.status.startsWith("accepted")).length;
+  if (st.status === "done") {
+    const base = $("#nowText").innerHTML;
+    $("#nowText").innerHTML = `Finished: <b>${accepted} of ${Object.keys(S.classStates).length}</b> classes refactored. ` + (base.includes("test suite") ? base : "");
+  } else if (st.error) $("#nowText").innerHTML = `<span class="bad-text">${esc(st.error).slice(0, 400)}</span>`;
+  $("#tabResults").disabled = false;
+  api(`/api/report?run=${S.run}`).then(r => { if (!r.error) { S.report = r; S.detail = null; } });
+  if (Object.keys(S.classStates).length) {
+    $("#toastText").textContent = `Run ${st.status === "done" ? "finished" : st.status}: ${accepted} class${accepted === 1 ? "" : "es"} accepted.`;
+    $("#toast").classList.add("on");
+    setTimeout(() => $("#toast").classList.remove("on"), 12000);
+  }
+}
+function progress() {
+  $("#progText").textContent = S.total ? `${S.done} / ${S.total} classes` : "";
+  $("#progBar").style.width = S.total ? `${100 * S.done / S.total}%` : "0";
+}
+const cssId = q => String(q).replace(/[^a-zA-Z0-9_-]/g, "_");
+const clock = t => new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"});
+function addLogRow(html, cls = "") {
+  const log = $("#log");
+  if (log.querySelector(".empty")) log.innerHTML = "";
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  const d = document.createElement("div");
+  d.className = "msg " + cls; d.innerHTML = html;
+  if (!cls) d.onclick = () => d.classList.toggle("open");
+  log.appendChild(d);
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+function addMessage(m) {
+  const s = AG[m.sender] || AG.Controller, r = AG[m.receiver] || AG.Controller;
+  let tx = m.text || "";
+  if (m.type === "RefactoredCodeReady") tx = `new version of the class (${m.lines} lines)`;
+  if (m.type === "PlanRequest") tx = "analyse this class and decide what to refactor";
+  if (m.type === "TestPass") tx = `${m.tests_run ?? ""} tests pass`;
+  if (m.type === "CompileSuccess") tx = "the project compiles";
+  if (m.failing_tests) tx = `failing: ${m.failing_tests.map(short).join(", ")}\n` + tx;
+  addLogRow(`<div class="tm">${clock(m.timestamp)}</div>
+    <div class="who"><i style="background:${s.color}"></i>${esc(s.name)} → <i style="background:${r.color}"></i>${esc(r.name)}</div>
+    <div class="perf ${m.performative === "failure" ? "failure" : ""}">${esc(m.performative)}</div>
+    <div class="body"><span class="ty">${esc(m.type)}</span>${m.attempt > 1 ? ` <span class="muted small">· attempt ${m.attempt}</span>` : ""}
+      <div class="tx">${esc(tx)}</div></div>`);
+}
+
+/* ------------------------------------------------------------------ results */
+async function renderResults() {
+  const box = $("#resultsBody");
+  if (!S.run) { box.innerHTML = `<div class="empty">Run something first.</div>`; return; }
+  if (!S.report) S.report = await api(`/api/report?run=${S.run}`);
+  const R = S.report;
+  if (!R || R.error || !R.summary) { box.innerHTML = `<div class="empty">${esc(R && R.error || "No results yet.")}</div>`; return; }
+  const s = R.summary, C = R.contributions, single = R.mode === "single";
+  const fc = R.final_check;
+  const cost = s.estimated_cost_usd;
+  const tiles = [
+    [`${s.classes_accepted} / ${s.classes_attempted}`, "classes refactored successfully", s.classes_total > s.classes_attempted ? `${s.classes_total - s.classes_attempted} skipped` : "compiled and passed all their tests"],
+    [pct(s.smell_reduction_pct), "fewer code smells", `${s.smells_before} → ${s.smells_after}`],
+    [`${fmt(s.avg_max_cc_before)} → ${fmt(s.avg_max_cc_after)}`, "avg. max complexity", "cyclomatic, per class"],
+    [fc ? (fc.success ? "✓ pass" : "✗ fail") : "n/a", "whole test suite afterwards", fc ? `${fc.tests_run ?? "?"} tests` : "no class accepted"],
+    [`${fmt(s.duration_s / 60)} min`, "run time", `${s.llm_calls} model calls` + (cost != null ? ` · $${cost.toFixed(3)}` : "")],
+  ];
+  const agentCard = (name, big, what, sub, c, unused) => {
+    const a = AG[name];
+    return `<div class="agent${unused ? " unused" : ""}"><div class="top" style="background:${a.color}"></div>
+      <div class="nm"><i style="background:${a.color}"></i>${a.name}</div><div class="role">${a.role}</div>
+      <div class="big">${big}</div><div class="what">${what}</div><div class="sub">${sub}</div>
+      <div class="foot">${c.llm_calls} model call${c.llm_calls === 1 ? "" : "s"} · ${(c.tokens || 0).toLocaleString()} tokens · ${fmt(c.seconds, 0)} s</div></div>`;
+  };
+  const p = C.planner, g = C.generator, co = C.compiler, t = C.tester, L = C.loop;
+  const times = [["PlannerAgent", p.seconds], ["RefactoringGeneratorAgent", g.seconds], ["CompilerAgent", co.seconds], ["TestAgent", t.seconds]];
+  const tsum = times.reduce((a, [, v]) => a + v, 0) || 1;
+  const rows = R.results.map(r => {
+    const [cls, txt] = STATUS[r.status] || ["mut", r.status];
+    const ma = r.metrics_after, mb = r.metrics_before || {};
+    const refs = Object.entries(r.refactorings || {}).filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ×${v}`).join(", ");
+    const sm = r.smells_after != null ? `${r.smells_before} → <span class="${r.smells_after < r.smells_before ? "better" : r.smells_after > r.smells_before ? "worse" : ""}">${r.smells_after}</span>` : `${r.smells_before ?? ""}`;
+    const cc = ma ? `${mb.maxCC} → <span class="${ma.maxCC < mb.maxCC ? "better" : ma.maxCC > mb.maxCC ? "worse" : ""}">${ma.maxCC}</span>` : `${mb.maxCC ?? ""}`;
+    return `<tr class="click${S.detail === r.target_class ? " sel" : ""}" data-q="${esc(r.target_class)}">
+      <td><b>${esc(short(r.target_class))}</b></td><td><span class="st ${cls}">${txt}</span></td><td>${r.attempts || "–"}</td>
+      <td>${r.compile_failures || 0} / ${r.test_failures || 0}</td><td>${sm}</td><td>${cc}</td><td class="small">${esc(refs) || "–"}</td></tr>`;
+  }).join("");
+  box.innerHTML = `
+    <div class="res-head"><div><h1>Results</h1>
+      <div class="muted">${esc(R.provider)} / ${esc(R.model)} · ${single ? "single agent (baseline)" : `4 agents, up to ${R.budget} attempts per class`}</div></div></div>
+    <div class="tiles">${tiles.map(([v, l, s2]) => `<div class="tile"><div class="v">${esc(v)}</div><div class="l">${esc(l)}</div><div class="s">${esc(s2)}</div></div>`).join("")}</div>
+    <h2 class="section-title">What each agent contributed</h2>
+    <div class="agents">
+      ${agentCard("PlannerAgent", single ? "–" : p.plans, single ? "not used in the baseline" : `refactoring plan${p.plans === 1 ? "" : "s"} written`,
+                  single ? "The single agent works without a plan." : `${p.methods_targeted} methods targeted${p.skipped_clean ? ` · ${p.skipped_clean} class${p.skipped_clean > 1 ? "es" : ""} judged already clean (left alone)` : ""}`, p, single)}
+      ${agentCard("RefactoringGeneratorAgent", g.candidates, `new version${g.candidates === 1 ? "" : "s"} of the code written`,
+                  `${g.revisions} revision${g.revisions === 1 ? "" : "s"} after feedback${g.invalid ? ` · ${g.invalid} invalid output${g.invalid > 1 ? "s" : ""} caught` : ""}`, g)}
+      ${agentCard("CompilerAgent", co.errors_caught, `compile error${co.errors_caught === 1 ? "" : "s"} caught`,
+                  `${co.builds} build${co.builds === 1 ? "" : "s"} run${co.errors_caught && !single ? " · each error explained to the Generator" : ""}`, co)}
+      ${agentCard("TestAgent", t.failures_caught, `behaviour change${t.failures_caught === 1 ? "" : "s"} caught`,
+                  `${t.test_runs} test run${t.test_runs === 1 ? "" : "s"}${t.tests_executed ? ` · ${t.tests_executed} tests passed on accepted versions` : ""}`, t)}
+    </div>
+    <div class="loopcard">
+      <div><h3>Feedback loop</h3>
+        <div class="v">${L.rescued.length}</div>
+        <div class="small">${single ? "The baseline has no feedback loop." : L.rescued.length
+          ? `class${L.rescued.length > 1 ? "es" : ""} accepted only after Compiler/Tester feedback: ${esc(L.rescued.map(short).join(", "))}` : "classes needed feedback (all accepted on the first attempt)"}</div></div>
+      <div><h3>Safety</h3><div class="v">${L.rejected_restored}</div>
+        <div class="small">class${L.rejected_restored === 1 ? "" : "es"} rejected and restored to the original: no broken or behaviour-changing code was kept.</div></div>
+      <div style="flex:2;min-width:320px"><h3>Where the time went</h3>
+        <div class="timebar">${times.map(([n, v]) => v > 0 ? `<i style="flex:${v};background:${AG[n].color}" title="${AG[n].name}: ${fmt(v, 0)} s"></i>` : "").join("")}</div>
+        <div class="legend">${times.map(([n, v]) => `<span><i style="background:${AG[n].color}"></i>${AG[n].name} ${fmt(v, 0)} s (${Math.round(100 * v / tsum)}%)</span>`).join("")}</div></div>
+    </div>
+    <h2 class="section-title">Classes <span class="muted small" style="font-weight:400">· click a class to see the plan, every attempt and the code changes</span></h2>
+    <div class="card"><div class="bd" style="overflow-x:auto"><table class="t">
+      <tr><th>Class</th><th>Result</th><th>Attempts</th><th>Compile / test failures</th><th>Smells</th><th>Max complexity</th><th>Refactorings applied</th></tr>${rows}</table></div></div>
+    <div id="detail" class="detail"></div>`;
+  $$("#resultsBody tr.click").forEach(tr => tr.onclick = () => showDetail(tr.dataset.q));
+  if (!S.detail) {
+    const first = R.results.find(r => r.status.startsWith("accepted") || r.status === "rejected");
+    if (first) showDetail(first.target_class, false);
+  } else showDetail(S.detail, false);
+}
+async function showDetail(q, scroll = true) {
+  S.detail = q;
+  $$("#resultsBody tr.click").forEach(tr => tr.classList.toggle("sel", tr.dataset.q === q));
+  const d = await api(`/api/class?run=${S.run}&name=${encodeURIComponent(q)}`);
+  const r = d.result || {};
+  const [cls, txt] = STATUS[r.status] || ["mut", r.status || ""];
+  // timeline grouped by attempt
+  let html = "", lastAttempt = 0;
+  for (const m of d.timeline || []) {
+    if (m.type === "PlanRequest") continue;
+    const isPlan = m.type === "RefactoringPlan" && m.sender === "PlannerAgent";
+    if (!isPlan && ["RefactoredCodeReady", "GenerationFailed"].includes(m.type) && m.attempt !== lastAttempt && m.sender === "RefactoringGeneratorAgent") {
+      lastAttempt = m.attempt; html += `<div class="attempt-h">Attempt ${m.attempt}</div>`;
+    }
+    if (m.type === "RefactoringPlan" && m.sender !== "PlannerAgent") { html += `<div class="attempt-h">Instruction (no Planner)</div>`; }
+    const a = AG[m.sender] || AG.Controller;
+    const {head, body, mark} = stepText(m);
+    html += `<div class="step"><div class="mk" style="background:${mark || a.color}"></div><div>
+      <div class="h">${head} <small>· ${esc(a.name)}</small></div>${body ? `<div class="x">${esc(body)}</div>` : ""}</div></div>`;
+  }
+  const mb = r.metrics_before || {}, ma = r.metrics_after || d.metrics_after_candidate;
+  const mrow = (k, label) => `<tr><td>${label}</td><td>${mb[k] ?? ""}</td><td>${ma ? ma[k] : "–"}</td></tr>`;
+  const diffTitle = d.after_kind === "accepted" ? "Original (left) vs. accepted version (right)"
+                  : d.after_kind ? "Original (left) vs. last candidate (right): rejected, the original was kept" : "";
+  $("#detail").innerHTML = `
+    <div class="card"><div class="hd"><h2>${esc(short(q))}</h2><span class="st ${cls}">${txt}</span>
+      <span class="muted small">${[r.attempts ? `${r.attempts} attempt${r.attempts > 1 ? "s" : ""}` : "", r.reason ? esc(r.reason) : ""].filter(Boolean).join(" · ")}</span></div>
+    <div class="bd"><div class="detail-grid">
+      <div><h3>How the agents handled it</h3><div class="steps">${html || `<div class="muted">No messages.</div>`}</div></div>
+      <div><h3>Metrics${d.after_kind === "last_rejected_candidate" ? " <span class='muted small'>(after = rejected candidate)</span>" : ""}</h3>
+        <table class="t mtable"><tr><th>Metric</th><th>Before</th><th>After</th></tr>
+          <tr><td>Code smells</td><td>${r.smells_before ?? ""}</td><td>${r.smells_after ?? "–"}</td></tr>
+          ${mrow("maxCC", "Max cyclomatic complexity")}${mrow("WMC", "Total complexity (WMC)")}${mrow("NOM", "Methods")}
+          ${mrow("maxMethodLOC", "Longest method (lines)")}${mrow("maxParams", "Most parameters")}${mrow("LOC", "Lines of code")}</table>
+        ${r.refactorings ? `<h3 style="margin-top:14px">Refactorings detected</h3><div class="small">${Object.entries(r.refactorings).filter(([, v]) => v).map(([k, v]) => `${esc(k)} ×${v}`).join(" · ") || "none"}</div>` : ""}
+      </div></div>
+      ${d.diff ? `<h3 style="margin-top:18px">${diffTitle}</h3><div class="diff">${diffTable(d.diff)}</div>` : ""}
+    </div></div>`;
+  if (scroll) $("#detail").scrollIntoView({behavior: "smooth", block: "start"});
+}
+function stepText(m) {
+  const t = m.text || "";
+  switch (m.type) {
+    case "RefactoringPlan": return {head: m.sender === "PlannerAgent" ? "Plan" : "Rewrite the class to reduce its smells", body: t};
+    case "NoRefactoringNeeded": return {head: "No refactoring needed", body: t};
+    case "RefactoredCodeReady": return {head: `New version written (${m.lines} lines)`, body: ""};
+    case "GenerationFailed": return {head: m.sender === "Controller" ? "Output rejected, asked again" : "Invalid output", body: t, mark: "var(--bad)"};
+    case "CompileSuccess": return {head: "✓ Compiles", body: "", mark: "var(--good)"};
+    case "CompileFixRequest": return {head: "✗ Compile error, sent back to the Generator", body: t, mark: "var(--bad)"};
+    case "TestPass": return {head: `✓ ${m.tests_run ?? ""} tests pass: class accepted`, body: "", mark: "var(--good)"};
+    case "TestFixRequest": return {head: "✗ Tests fail (behaviour changed), sent back to the Generator",
+                                   body: (m.failing_tests ? "Failing: " + m.failing_tests.map(short).join(", ") + "\n" : "") + t, mark: "var(--bad)"};
+    case "RejectCandidate": return {head: "Attempt budget used up: original restored", body: "", mark: "var(--bad)"};
+    case "ToolFailure": return {head: "Tool error", body: t, mark: "var(--bad)"};
+    default: return {head: esc(m.type), body: t};
+  }
+}
+function diffTable(rows) {
+  const cell = (n, txt, side, empty) => `<td class="n">${n ?? ""}</td><td class="c ${side}${empty ? " e" : ""}">${esc(txt ?? "")}</td>`;
+  return `<table class="d"><thead><tr><td class="n"></td><td class="c">Before</td><td class="n"></td><td class="c">After</td></tr></thead>` +
+    rows.map(r => r.t === "fold" ? `<tr class="fold"><td colspan="4">⋯ ${r.n} unchanged lines</td></tr>`
+      : `<tr class="${r.t}">${cell(r.ln, r.l, "l", r.l == null)}${cell(r.rn, r.r, "r", r.r == null)}</tr>`).join("") + `</table>`;
+}
+
+/* ------------------------------------------------------------------ experiments */
+async function loadExperiments() {
+  const r = await api("/api/evaluations");
+  const box = $("#expBody");
+  const evs = (r.evaluations || []).filter(e => e.provider !== "scripted");
+  if (!evs.length) { box.innerHTML = `<div class="empty">No saved evaluations yet. Run <code>python -m refagent evaluate examples/benchmark</code>.</div>`; return; }
+  // one row per model: the evaluation with the most runs (then the most classes, then the newest)
+  const best = {};
+  for (const e of evs.filter(e => e.summaries.multi && e.summaries.single && e.classes >= 5)) {
+    const b = best[e.model];
+    if (!b || e.repeats > b.repeats || (e.repeats === b.repeats && e.classes > b.classes)) best[e.model] = e;
+  }
+  const full = Object.values(best).sort((a, b) => (a.summaries.multi.acceptance_rate_pct ?? 0) - (b.summaries.multi.acceptance_rate_pct ?? 0));
+  const cmp = full.length ? `<div class="card" style="margin-bottom:16px"><div class="hd"><h2>4 agents vs. single agent, by model</h2></div><div class="bd" style="overflow-x:auto">
+    <table class="t cmp"><tr><th>Model</th><th>Runs</th><th>Accepted: 4 agents</th><th>Accepted: single agent</th><th>Difference</th>
+      <th>Smells removed: 4 agents / single</th><th>Model calls: 4 agents / single</th><th></th></tr>
+    ${full.map(e => { const m = e.summaries.multi, s = e.summaries.single, dlt = (m.acceptance_rate_pct ?? 0) - (s.acceptance_rate_pct ?? 0);
+      return `<tr><td><b>${esc(e.model)}</b><div class="muted small">${esc(e.provider)} · ${e.classes} classes</div></td><td>${e.repeats}</td>
+        <td class="big">${pct(m.acceptance_rate_pct)}</td><td class="big">${pct(s.acceptance_rate_pct)}</td>
+        <td class="big ${dlt > 0 ? "better" : dlt < 0 ? "worse" : ""}">${dlt > 0 ? "+" : ""}${fmt(dlt)} pts</td>
+        <td>${pct(m.smell_reduction_pct)} / ${pct(s.smell_reduction_pct)}</td><td>${m.llm_calls} / ${s.llm_calls}</td>
+        <td>${e.has_report ? `<a class="btn" href="/eval/${encodeURIComponent(e.folder)}/report.html" target="_blank">Report</a>` : ""}</td></tr>`; }).join("")}
+    </table><div class="note">Acceptance = refactored class compiles and passes all its tests (share of the classes attempted). One row per model: the evaluation with the most runs, pooled over its runs.</div></div></div>` : "";
+  box.innerHTML = cmp + `<div class="exp-list">` + evs.map(e => `
+    <div class="card exp"><div class="hd"><h2>${esc(e.model)}</h2><span class="m">${esc(e.provider)} · ${e.classes} classes · ${e.repeats} run${e.repeats > 1 ? "s" : ""} · up to ${e.budget} attempts · ${esc(e.generated)}</span>
+      <span style="margin-left:auto">${e.has_report ? `<a class="btn" href="/eval/${encodeURIComponent(e.folder)}/report.html" target="_blank">Open full report</a>` : ""}</span></div>
+      <div class="bd" style="overflow-x:auto"><table class="t"><tr><th>Configuration</th><th>Accepted</th><th>Rate</th><th>Compile pass</th><th>Smells removed</th><th>Model calls</th><th>Time</th><th>Cost</th><th>Test suite</th></tr>
+      ${e.configs.filter(c => e.summaries[c]).map(c => { const s = e.summaries[c]; return `<tr><td>${esc(e.labels[c] || c)}</td>
+        <td>${s.classes_accepted} / ${s.classes_attempted}</td><td>${pct(s.acceptance_rate_pct)}</td><td>${pct(s.compile_pass_rate_pct)}</td>
+        <td>${pct(s.smell_reduction_pct)}</td><td>${s.llm_calls}</td><td>${fmt(s.duration_s / 60)} min</td>
+        <td>${s.estimated_cost_usd != null ? "$" + s.estimated_cost_usd.toFixed(2) : "–"}</td>
+        <td>${s.final_check_pass === true ? '<span class="st ok">✓ pass</span>' : s.final_check_pass === false ? '<span class="st bad">✗ fail</span>' : "–"}</td></tr>`; }).join("")}
+      </table><div class="note">Folder: ${esc(e.folder)}</div></div></div>`).join("") + `</div>`;
+}
+
+init();
+</script>
+</body>
+</html>

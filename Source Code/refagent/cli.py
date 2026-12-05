@@ -9,6 +9,7 @@
   python -m refagent evaluate  <project> [...]           run several configurations (4 agents, single agent,
                                                           no context) on the same classes; writes report.html
   python -m refagent report    <eval-folder>             rebuild report.html / evaluation.md from evaluation.json
+  python -m refagent ui        [--port 8765]             web UI: run the agents live and see what each contributed
 """
 from __future__ import annotations
 
@@ -238,6 +239,13 @@ def cmd_report(a) -> int:
     return 0
 
 
+def cmd_ui(a) -> int:
+    from .ui import serve
+    root = Path(a.root).resolve() if a.root else Path(__file__).resolve().parent.parent
+    serve(root, host=a.host, port=a.port, open_browser=not a.no_browser)
+    return 0
+
+
 def add_run_args(pr: argparse.ArgumentParser) -> None:
     pr.add_argument("--classes", nargs="*", help="only these classes (simple or qualified names, or file paths)")
     pr.add_argument("--max-classes", type=int)
@@ -311,6 +319,13 @@ def main(argv=None) -> int:
     pq = sub.add_parser("report", help="rebuild report.html and evaluation.md from an evaluation folder")
     pq.add_argument("folder")
     pq.set_defaults(func=cmd_report)
+
+    pu = sub.add_parser("ui", help="open the web UI (runs locally, in your browser)")
+    pu.add_argument("--port", type=int, default=8765)
+    pu.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this computer only)")
+    pu.add_argument("--root", help="folder with examples/ and refagent-eval/ (default: the Source Code folder)")
+    pu.add_argument("--no-browser", action="store_true", help="do not open the browser automatically")
+    pu.set_defaults(func=cmd_ui)
 
     a = p.parse_args(argv)
     return a.func(a)

@@ -13,7 +13,7 @@ is kept only if the project still compiles and the related tests still pass.
 | [`Reports/`](Reports) | Report 1 (MaSE requirements and design) and Report 2 (detailed development document) |
 | [`Source Code/`](Source%20Code) | Python implementation, sample Java projects, benchmark and tests |
 
-## Status: stage 4 (evaluation)
+## Status: stage 5 (web UI)
 
 - [x] Dependency-free Java source scanner (types, methods, fields, references)
 - [x] Class and method metrics (LOC, NOM, NOF, WMC, cyclomatic complexity, parameters)
@@ -32,13 +32,37 @@ is kept only if the project still compiles and the related tests still pass.
 - [x] Single-agent baseline (`--mode single`) and no-context ablation (`--no-context`)
 - [x] `evaluate` command: compares configurations on the same classes and writes an HTML report
 - [x] Whole-test-suite check after every run; `summary.md` / `summary.json` for every run
-- [ ] Web UI
+- [x] Web UI: run the agents live, watch their messages, and see what each agent contributed
 
 ## Requirements
 
 - Python 3.10+. No third-party packages are needed.
 - A JDK (`javac` and `java` on the PATH) to compile and test the Java code.
 - Maven is optional: if it is not installed (or cannot run), the bundled JUnit jars in `lib/` are used with `javac`.
+
+## Quick start: the web UI
+
+On Windows, double-click **`Source Code/start_ui.bat`**, or run:
+
+```bash
+cd "Source Code"
+python -m refagent ui
+```
+
+The UI opens in your browser at `http://127.0.0.1:8765` and runs only on your computer.
+
+- **Run**: choose the project, the model (local Ollama or Claude with an API key), 4 agents or the
+  single-agent baseline, and the classes to refactor. While it runs, the agent diagram shows which agent is
+  working, and the compile-error and test-failure arrows light up whenever feedback goes back to the
+  Generator. Every FIPA-ACL message between the agents appears in the message list.
+- **Results**: smells, complexity and the whole-test-suite check; what each agent contributed (plans
+  written, versions generated, compile errors and behaviour changes caught, classes rescued by the feedback
+  loop, time per agent); and, for each class, the plan, every attempt and a side-by-side diff.
+- **Experiments**: the saved evaluations from `refagent-eval/`, compared by model, with links to the
+  full reports.
+
+An API key typed into the page is kept in memory for that run only and is never written to disk. Runs
+started from the UI are saved in `Source Code/refagent-ui/`.
 
 ## Usage
 
@@ -199,7 +223,10 @@ refagent/build.py           Maven and javac/JUnit build backends, log excerpts, 
 refagent/controller.py      workflow controller: message routing, shared attempt budget, workspace, restore
 refagent/report.py          per-run summary (rates, smells, effort, cost)
 refagent/evaluate.py        configuration comparison, evaluation.md and report.html
-refagent/cli.py             command line (analyze, check-llm, plan, run, evaluate, report)
+refagent/ui.py              local web server for the UI (standard library only)
+refagent/ui_static/         the UI page (HTML, CSS and JavaScript, works offline)
+refagent/cli.py             command line (analyze, check-llm, plan, run, evaluate, report, ui)
+start_ui.bat                Windows shortcut that opens the UI
 lib/                        bundled JUnit 4 and Hamcrest jars for the javac backend
 examples/shop/              small Maven project with deliberately smelly classes and JUnit tests
 examples/benchmark/         evaluation benchmark: 11 smelly classes, 47 JUnit tests
