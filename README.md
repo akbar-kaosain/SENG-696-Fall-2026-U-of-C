@@ -1,6 +1,13 @@
 # RefAgent: multi-agent LLM refactoring for Java
 
-Course project for **SENG 696: Agent-Based Software Engineering** (University of Calgary, Fall 2026).
+| | |
+|---|---|
+| **Student** | Mohammad Kaosain Akbar |
+| **Student ID** | 30136155 |
+| **Course** | SENG 696: Agent-Based Software Engineering |
+| **Instructor** | Dr. Behrouz Far |
+| **Semester** | Fall 2026 |
+| **Institution** | Schulich School of Engineering, University of Calgary |
 
 RefAgent is a multi-agent system that uses large language models to refactor Java code automatically.
 Four agents (Planner, Generator, Compiler, Tester) work through a Java project class by class. A change
@@ -11,7 +18,25 @@ is kept only if the project still compiles and the related tests still pass.
 | Folder | Contents |
 |---|---|
 | [`Reports/`](Reports) | Report 1 (MaSE requirements and design) and Report 2 (detailed development document) |
-| [`Source Code/`](Source%20Code) | Python implementation, sample Java projects, benchmark and tests |
+| [`Presentation/`](Presentation) | Final presentation slides (PDF) |
+| [`Source Code/`](Source%20Code) | Python implementation, web UI, sample Java projects, benchmark and tests |
+
+## Results
+
+Evaluated on the 11-class benchmark (153 code smells, 47 JUnit tests), comparing the four-agent system
+(up to 5 attempts per class, with Compiler/Tester feedback) with a single-agent baseline (one model call,
+no plan, no feedback). Three runs per model. A class counts as accepted only if it compiles and all its
+related tests pass; otherwise the original is restored.
+
+| Model | Accepted: 4 agents | Accepted: single agent | Smells removed: 4 agents / single |
+|---|---|---|---|
+| qwen2.5-coder 7B (local, Ollama) | 78.1% | 60.6% | 27.1% / 20.5% |
+| Claude Haiku 5.5 | 100% | 97.0% | 97.4% / 92.6% |
+| Claude Sonnet 5.5 | 100% | 100% | 98.9% / 96.5% |
+
+Acceptance is the share of attempted classes, pooled over the three runs. The whole test suite passed after
+every run. The feedback loop helps most with the weaker model: with qwen 7B, both setups accept about the
+same share on the first attempt (58% vs 61%), and the gain comes from attempts 2 and 3.
 
 ## Status: stage 5 (web UI)
 
