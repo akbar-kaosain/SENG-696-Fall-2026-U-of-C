@@ -8,6 +8,7 @@
 | **Instructor** | Dr. Behrouz Far |
 | **Semester** | Fall 2026 |
 | **Institution** | Schulich School of Engineering, University of Calgary |
+| **Video presentation** | [Google Drive folder](https://drive.google.com/drive/folders/1Wu2XFJqSKiTv6xPf3kYBh_fajZ75JVrh?usp=sharing) |
 
 RefAgent is a multi-agent system that uses large language models to refactor Java code automatically.
 Four agents (Planner, Generator, Compiler, Tester) work through a Java project class by class. A change
@@ -18,7 +19,7 @@ is kept only if the project still compiles and the related tests still pass.
 | Folder | Contents |
 |---|---|
 | [`Reports/`](Reports) | Report 1 (MaSE requirements and design) and Report 2 (detailed development document) |
-| [`Presentation/`](Presentation) | Final presentation slides (PDF) |
+| [`Presentation/`](Presentation) | Final presentation slides (PDF); the recorded video presentation is in the [Google Drive folder](https://drive.google.com/drive/folders/1Wu2XFJqSKiTv6xPf3kYBh_fajZ75JVrh?usp=sharing) |
 | [`Source Code/`](Source%20Code) | Python implementation, web UI, sample Java projects, benchmark and tests |
 
 ## Results
